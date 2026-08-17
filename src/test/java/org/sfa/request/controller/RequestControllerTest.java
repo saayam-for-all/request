@@ -6,12 +6,14 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
+import org.sfa.request.constant.SaayamStatusCode;
 import org.sfa.request.dto.*;
 import org.sfa.request.model.entity.*;
 import org.sfa.request.model.enums.*;
 import org.sfa.request.response.PagedResponse;
 import org.sfa.request.response.SaayamResponse;
 import org.sfa.request.service.api.RequestService;
+import org.sfa.request.service.impl.RequestServiceImpl;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.data.domain.Pageable;
@@ -29,8 +31,12 @@ import org.springframework.web.servlet.LocaleResolver;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ContextConfiguration(classes = {RequestController.class})
@@ -43,8 +49,14 @@ class RequestControllerTest {
     @Autowired
     private RequestController requestController;
 
-    @MockBean
+    // Named so the controller's RequestService constructor parameter resolves by name:
+    // the RequestServiceImpl mock (needed for the attachment endpoints) also qualifies
+    // as a RequestService, which would otherwise be an ambiguous match.
+    @MockBean(name = "requestService")
     private RequestService requestService;
+
+    @MockBean(name = "requestServiceImpl")
+    private RequestServiceImpl requestServiceImpl;
 
     /**
      * Method under test:
@@ -439,6 +451,40 @@ class RequestControllerTest {
 
         // Act
         MockMvcBuilders.standaloneSetup(requestController).build().perform(requestBuilder);
+    }
+
+    /**
+     * Method under test: {@link RequestController#getAdditionalFields(RequestKeyDTO, HttpServletRequest)}
+     */
+    @Test
+    void getAdditionalFields_returnsOkWithReconstructedMap() throws Exception {
+        Map<String, Object> additionalFields = new LinkedHashMap<>();
+        additionalFields.put("1.3.1.A", List.of("1.3.1.A.3", "1.3.1.A.4"));
+        additionalFields.put("1.3.1.D", "English");
+
+        SaayamResponse<Map<String, Object>> serviceResponse =
+                SaayamResponse.success(SaayamStatusCode.SUCCESS, "Request found", additionalFields);
+
+        when(requestService.getAdditionalFieldsByRequestId(Mockito.anyString(), Mockito.any(Locale.class)))
+                .thenReturn(serviceResponse);
+        when(localeResolver.resolveLocale(Mockito.any(HttpServletRequest.class))).thenReturn(Locale.getDefault());
+
+        String content = (new ObjectMapper()).writeValueAsString(
+                new RequestKeyDTO("REQ-00-000-000-0001", null));
+        MockHttpServletRequestBuilder requestBuilder = MockMvcRequestBuilders
+                .post("/dev/requests/v1.0.0/requests/additional-fields")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(content);
+
+        MockMvcBuilders.standaloneSetup(requestController)
+                .build()
+                .perform(requestBuilder)
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data['1.3.1.D']").value("English"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data['1.3.1.A'][0]").value("1.3.1.A.3"));
+
+        verify(requestService).getAdditionalFieldsByRequestId(
+                Mockito.eq("REQ-00-000-000-0001"), Mockito.any(Locale.class));
     }
 
     /**

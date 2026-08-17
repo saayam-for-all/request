@@ -12,6 +12,7 @@ import org.sfa.request.exception.types.InvalidRequestException;
 import org.sfa.request.response.PagedResponse;
 import org.sfa.request.model.entity.Request;
 import org.sfa.request.dto.RequestDTO;
+import org.sfa.request.dto.RequestKeyDTO;
 import org.sfa.request.service.api.RequestService;
 import org.sfa.request.response.SaayamResponse;
 import lombok.RequiredArgsConstructor;
@@ -214,6 +215,17 @@ public class RequestController {
     ) {
         Locale locale = localeResolver.resolveLocale(request);
         SaayamResponse<Request> response = requestService.cancelRequest(requesterId, requestId, locale);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/additional-fields")
+    public ResponseEntity<SaayamResponse<Map<String, Object>>> getAdditionalFields(
+            @RequestBody @Valid RequestKeyDTO requestKey,
+            HttpServletRequest request
+    ) {
+        Locale locale = localeResolver.resolveLocale(request);
+        SaayamResponse<Map<String, Object>> response =
+                requestService.getAdditionalFieldsByRequestId(requestKey.getRequestId(), locale);
         return ResponseEntity.ok(response);
     }
 

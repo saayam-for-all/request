@@ -8,6 +8,7 @@ import org.sfa.request.response.SaayamResponse;
 import org.springframework.data.domain.Pageable;
 
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Interface: RequestService
@@ -51,4 +52,6 @@ public interface RequestService {
     SaayamResponse<Request> cancelRequest(String requesterId, String requestId, Locale locale);
 
     SaayamResponse<Request> resumeRequest(String requesterId, String requestId, Locale locale);
+
+    SaayamResponse<Map<String, Object>> getAdditionalFieldsByRequestId(String requestId, Locale locale);
 }

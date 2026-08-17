@@ -28,11 +28,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.File;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.stream.Collectors;
 
 import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -424,6 +427,107 @@ public class RequestServiceImpl implements RequestService {
                 .ifPresent(volId -> request.setIsLeadVolunteer(getIsLeadVolunteer(volId, locale)));
 
         Optional.ofNullable(requestDTO.getServicedAt()).ifPresent(request::setServicedAt);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SaayamResponse<Map<String, Object>> getAdditionalFieldsByRequestId(
+            String requestId, Locale locale) {
+        if (!requestRepository.existsById(requestId)) {
+            throw new NotFoundException(
+                    messageSource.getMessage("error.requestNotFound", new Object[]{requestId, ""}, locale)
+            );
+        }
+
+        List<ReqAddInfo> rows = reqAddInfoRepository.findByReqId(requestId);
+        Map<String, Object> additionalFields = buildAdditionalFieldsMap(rows);
+
+        logger.info("Retrieved {} additional field groups for requestId: {}", additionalFields.size(), requestId);
+        String message = messageSource.getMessage("success.requestFound", new Object[]{requestId}, locale);
+        return SaayamResponse.success(SaayamStatusCode.SUCCESS, message, additionalFields);
+    }
+
+    private Map<String, Object> buildAdditionalFieldsMap(List<ReqAddInfo> rows) {
+        // TreeMap so field keys come back sorted (e.g. 1.1.A, 1.1.B, 1.1.C)
+        Map<String, List<ReqAddInfo>> byFieldId = rows.stream()
+                .collect(Collectors.groupingBy(ReqAddInfo::getFieldId, TreeMap::new, Collectors.toList()));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+
+        for (Map.Entry<String, List<ReqAddInfo>> entry : byFieldId.entrySet()) {
+            String fieldId = entry.getKey();
+            List<ReqAddInfo> fieldRows = entry.getValue();
+
+            boolean anyItemId = fieldRows.stream().anyMatch(r -> r.getItemId() != null);
+            boolean anyFieldValue = fieldRows.stream().anyMatch(r -> r.getFieldValue() != null);
+
+            if (!anyItemId) {
+                // simple value field (string, number, standalone date/datetime)
+                String value = fieldRows.get(0).getFieldValue();
+                Map<String, String> dateTimeParts = splitDateTime(fieldId, value);
+                result.put(fieldId, dateTimeParts != null ? dateTimeParts : value);
+            } else if (!anyFieldValue) {
+                // list-type field
+                List<String> items = fieldRows.stream()
+                        .map(ReqAddInfo::getItemId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toList());
+                result.put(fieldId, items);
+            } else {
+                // nested map (date sub-items, currency amounts, etc.)
+                Map<String, Object> nested = new LinkedHashMap<>();
+                for (ReqAddInfo row : fieldRows) {
+                    if (row.getItemId() != null) {
+                        String itemId = row.getItemId();
+                        String itemValue = row.getFieldValue();
+                        Map<String, String> dateTimeParts = splitDateTime(itemId, itemValue);
+                        if (dateTimeParts != null) {
+                            // flatten "<itemId>_date"/"<itemId>_time" into the parent map
+                            nested.putAll(dateTimeParts);
+                        } else {
+                            nested.put(itemId, itemValue);
+                        }
+                    }
+                }
+                result.put(fieldId, nested);
+            }
+        }
+
+        return result;
+    }
+
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+
+    /**
+     * If {@code value} is an ISO date-time (e.g. "2026-06-13T04:00:00Z"), split it
+     * into "&lt;fieldId&gt;_date" (yyyy-MM-dd) and "&lt;fieldId&gt;_time" (HH:mm, 24-hour)
+     * so the frontend receives the date and time separately. Returns {@code null}
+     * for plain strings/numbers/dates that are not a full date-time, leaving the
+     * original value untouched. The stored offset is preserved (no timezone shift).
+     */
+    private Map<String, String> splitDateTime(String fieldId, String value) {
+        if (value == null || !value.contains("T")) {
+            return null;
+        }
+        java.time.LocalDate date;
+        java.time.LocalTime time;
+        try {
+            OffsetDateTime odt = OffsetDateTime.parse(value); // handles trailing Z or +hh:mm
+            date = odt.toLocalDate();
+            time = odt.toLocalTime();
+        } catch (DateTimeParseException withOffset) {
+            try {
+                LocalDateTime ldt = LocalDateTime.parse(value); // no offset present
+                date = ldt.toLocalDate();
+                time = ldt.toLocalTime();
+            } catch (DateTimeParseException noOffset) {
+                return null; // not a date-time; keep original value
+            }
+        }
+        Map<String, String> parts = new LinkedHashMap<>();
+        parts.put(fieldId + "_date", date.toString());
+        parts.put(fieldId + "_time", time.format(TIME_FORMAT));
+        return parts;
     }
 
     private void insertAdditionalInfo(String reqId, Map<String, Object> additionalFields,

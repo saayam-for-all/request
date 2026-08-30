@@ -8,10 +8,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.MessageSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /**
  * ClassName: GlobalExceptionHandler
@@ -28,6 +30,23 @@ import java.util.Locale;
 public class GlobalExceptionHandler {
 
     private final MessageSource messageSource;
+
+    /**
+     * Bean-validation failures on request bodies (for example a blank requestId or a
+     * missing deletionReason). Without this they fall through to the catch-all handler
+     * and are reported as 500s.
+     */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<SaayamResponse<Void>> handleValidationException(
+            MethodArgumentNotValidException ex, Locale locale) {
+        String details = ex.getBindingResult().getFieldErrors().stream()
+                .map(error -> error.getField() + ": " + error.getDefaultMessage())
+                .collect(Collectors.joining(", "));
+        log.warn("Validation failed: {}", details);
+        String message = messageSource.getMessage("error.invalidRequest", new Object[]{details}, locale);
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(SaayamResponse.error(HttpStatus.BAD_REQUEST.value(), SaayamStatusCode.BAD_REQUEST, message));
+    }
 
     @ExceptionHandler(InvalidRequestException.class)
     public ResponseEntity<SaayamResponse<Void>> handleInvalidRequestException(InvalidRequestException ex, Locale locale) {

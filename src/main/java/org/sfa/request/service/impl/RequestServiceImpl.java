@@ -1,7 +1,6 @@
 package org.sfa.request.service.impl;
 
 import org.sfa.request.constant.SaayamStatusCode;
-import org.sfa.request.dto.GuestDetailsDTO;
 import org.sfa.request.dto.ReqAddInfoDTO;
 import org.sfa.request.response.PagedResponse;
 import org.sfa.request.dto.RequestDTO;
@@ -85,7 +84,6 @@ public class RequestServiceImpl implements RequestService {
     private static final Logger logger = LoggerFactory.getLogger(RequestServiceImpl.class);
 
     private final RequestRepository requestRepository;
-    private final RequestGuestDetailsRepository requestGuestDetailsRepository;
     private final RequestStatusRepository requestStatusRepository;
     private final RequestIsLeadVolunteerRepository requestIsLeadVolunteerRepository;
     private final RequestPriorityRepository requestPriorityRepository;
@@ -142,27 +140,6 @@ public class RequestServiceImpl implements RequestService {
             Request savedRequest = withRetry("insertHelpRequest", 3, () ->
                     requestRepository.save(request)
             );
-
-            if (requestFor.getRequestForId() == 1 && requestDTO.getGuestDetails() != null) {
-                GuestDetailsDTO guestDTO = requestDTO.getGuestDetails();
-
-                RequestGuestDetails guestDetails = RequestGuestDetails.builder()
-                        .requestId(savedRequest.getRequestId())
-                        .reqFname(guestDTO.getReqFname())
-                        .reqLname(guestDTO.getReqLname())
-                        .reqEmail(guestDTO.getReqEmail())
-                        .reqPhone(guestDTO.getReqPhone())
-                        .reqAge(guestDTO.getReqAge())
-                        .reqGender(guestDTO.getReqGender())
-                        .reqPrefLang(guestDTO.getReqPrefLang())
-                        .build();
-
-                withRetry("insertGuestDetails", 3, () -> {
-                    requestGuestDetailsRepository.save(guestDetails);
-                    return null;
-                });
-
-            }
 
             if (requestDTO.getAdditionalFields() != null
                     && !requestDTO.getAdditionalFields().isEmpty()) {
@@ -237,22 +214,38 @@ public class RequestServiceImpl implements RequestService {
 
     @Override
     @Transactional
-    public SaayamResponse<Void> deleteRequest(String requesterId, String requestId, Locale locale) {
+    public SaayamResponse<Void> deleteRequest(String requesterId, String requestId, String deletionReason, Locale locale) {
+        if (requesterId == null || requesterId.isBlank()) {
+            throw new InvalidRequestException(
+                    messageSource.getMessage("error.missingRequesterId", null, locale));
+        }
+        if (requestId == null || requestId.isBlank()) {
+            throw new InvalidRequestException(
+                    messageSource.getMessage("error.missingRequestId", null, locale));
+        }
+        if (deletionReason == null || deletionReason.isBlank()) {
+            throw new InvalidRequestException(
+                    messageSource.getMessage("error.missingDeletionReason", null, locale));
+        }
+
+        // Ownership check: the lookup is scoped to the requester, so a request that
+        // belongs to somebody else is reported as not found rather than deleted.
         Request request = findRequestIncludingDeleted(requesterId, requestId, locale);
 
-        if (request.getRequestStatus().getRequestStatusId() != RequestStatusEnum.DELETED.getId()) {
-            RequestStatus deletedStatus = getRequestStatus(RequestStatusEnum.DELETED.getId(), locale);
-            request.setRequestStatus(deletedStatus);
-            request.setLastUpdatedAt(ZonedDateTime.now());
-            requestRepository.save(request);
-
-            logger.info("Deleted request with ID: {}", requestId);
-            String message = messageSource.getMessage("success.requestDeleted", new Object[]{requestId}, locale);
-            return SaayamResponse.success(SaayamStatusCode.REQUEST_DELETED, message, null);
-        } else {
+        if (request.getRequestStatus().getRequestStatusId() == RequestStatusEnum.DELETED.getId()) {
             throw new ConflictException(
                     messageSource.getMessage("error.requestAlreadyDeleted", new Object[]{requestId}, locale));
         }
+
+        RequestStatus deletedStatus = getRequestStatus(RequestStatusEnum.DELETED.getId(), locale);
+        request.setRequestStatus(deletedStatus);
+        request.setDeletionReason(deletionReason);
+        request.setLastUpdatedAt(ZonedDateTime.now());
+        requestRepository.save(request);
+
+        logger.info("Soft-deleted request {} for requester {} (reason: {})", requestId, requesterId, deletionReason);
+        String message = messageSource.getMessage("success.requestDeleted", new Object[]{requestId}, locale);
+        return SaayamResponse.success(SaayamStatusCode.REQUEST_DELETED, message, null);
     }
 
     @Override
@@ -447,10 +440,43 @@ public class RequestServiceImpl implements RequestService {
         return SaayamResponse.success(SaayamStatusCode.SUCCESS, message, additionalFields);
     }
 
+    /**
+     * Orders dotted metadata ids (1.3.1.A, 1.3.1.A.10) segment by segment, comparing
+     * numeric segments as numbers so 1.1.B.2 sorts before 1.1.B.10 rather than after it.
+     */
+    private static final Comparator<String> ID_ORDER = (a, b) -> {
+        String[] left = a.split("\\.");
+        String[] right = b.split("\\.");
+        for (int i = 0; i < Math.min(left.length, right.length); i++) {
+            String x = left[i];
+            String y = right[i];
+            int cmp = (isNumericSegment(x) && isNumericSegment(y))
+                    ? Integer.compare(Integer.parseInt(x), Integer.parseInt(y))
+                    : x.compareTo(y);
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return Integer.compare(left.length, right.length);
+    };
+
+    private static boolean isNumericSegment(String segment) {
+        if (segment.isEmpty() || segment.length() > 9) {
+            return false;
+        }
+        for (int i = 0; i < segment.length(); i++) {
+            if (!Character.isDigit(segment.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private Map<String, Object> buildAdditionalFieldsMap(List<ReqAddInfo> rows) {
         // TreeMap so field keys come back sorted (e.g. 1.1.A, 1.1.B, 1.1.C)
         Map<String, List<ReqAddInfo>> byFieldId = rows.stream()
-                .collect(Collectors.groupingBy(ReqAddInfo::getFieldId, TreeMap::new, Collectors.toList()));
+                .collect(Collectors.groupingBy(ReqAddInfo::getFieldId,
+                        () -> new TreeMap<>(ID_ORDER), Collectors.toList()));
 
         Map<String, Object> result = new LinkedHashMap<>();
 
@@ -471,11 +497,13 @@ public class RequestServiceImpl implements RequestService {
                 List<String> items = fieldRows.stream()
                         .map(ReqAddInfo::getItemId)
                         .filter(Objects::nonNull)
+                        .sorted(ID_ORDER)
                         .collect(Collectors.toList());
                 result.put(fieldId, items);
             } else {
-                // nested map (date sub-items, currency amounts, etc.)
-                Map<String, Object> nested = new LinkedHashMap<>();
+                // nested map (date sub-items, currency amounts, etc.), keys sorted the
+                // same way as the list items above
+                Map<String, Object> nested = new TreeMap<>(ID_ORDER);
                 for (ReqAddInfo row : fieldRows) {
                     if (row.getItemId() != null) {
                         String itemId = row.getItemId();

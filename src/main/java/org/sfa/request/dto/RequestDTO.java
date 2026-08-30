@@ -48,8 +48,6 @@ public class RequestDTO {
     private Integer isLeadVolunteer;
 
     @Valid
-    private GuestDetailsDTO guestDetails;
-
     @NotNull(message = "Request status cannot be null")
     private RequestStatusDTO requestStatus;
 

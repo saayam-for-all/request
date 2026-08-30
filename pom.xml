@@ -169,6 +169,8 @@
                          which cannot run until then. -->
                     <testIncludes>
                         <testInclude>**/RequestServiceImplTest.java</testInclude>
+                        <testInclude>**/RequestControllerApiTest.java</testInclude>
+                        <testInclude>**/RequestHandlerTest.java</testInclude>
                     </testIncludes>
                 </configuration>
             </plugin>

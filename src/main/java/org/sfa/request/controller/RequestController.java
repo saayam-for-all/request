@@ -12,6 +12,7 @@ import org.sfa.request.exception.types.InvalidRequestException;
 import org.sfa.request.response.PagedResponse;
 import org.sfa.request.model.entity.Request;
 import org.sfa.request.dto.RequestDTO;
+import org.sfa.request.dto.DeleteRequestDTO;
 import org.sfa.request.dto.RequestKeyDTO;
 import org.sfa.request.service.api.RequestService;
 import org.sfa.request.response.SaayamResponse;
@@ -196,14 +197,22 @@ public class RequestController {
         return ResponseEntity.ok(response);
     }
 
-    @DeleteMapping("/{requestId}")
+    @Operation(
+            summary = "Delete a request",
+            description = "Marks the requester's own request as DELETED and records the reason. The row is retained."
+    )
+    @DeleteMapping
     public ResponseEntity<SaayamResponse<Void>> deleteRequest(
-            @PathVariable @NotNull String requestId,
-            @RequestParam @NotNull String requesterId,
+            @RequestBody @Valid DeleteRequestDTO deleteRequestDTO,
             HttpServletRequest request
     ) {
         Locale locale = localeResolver.resolveLocale(request);
-        SaayamResponse<Void> response = requestService.deleteRequest(requesterId, requestId, locale);
+        SaayamResponse<Void> response = requestService.deleteRequest(
+                deleteRequestDTO.getRequesterId(),
+                deleteRequestDTO.getRequestId(),
+                deleteRequestDTO.getDeletionReason(),
+                locale
+        );
         return ResponseEntity.ok(response);
     }
 

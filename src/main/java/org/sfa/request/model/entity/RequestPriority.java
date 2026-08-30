@@ -13,7 +13,7 @@ import java.util.Set;
 @AllArgsConstructor
 @Entity(name = "RequestPriority")
 @Table(
-        name = "request_priority",
+        name = "request_priorities",
         schema = "virginia_dev_saayam_rdbms",
         uniqueConstraints = {
                 @UniqueConstraint(name = "request_priority_id_unique", columnNames = "request_priority_id")

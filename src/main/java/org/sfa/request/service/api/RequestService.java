@@ -47,7 +47,12 @@ public interface RequestService {
 
     SaayamResponse<Request> updateRequest(String requesterId, String requestId, RequestDTO requestDTO, Locale locale);
 
-    SaayamResponse<Void> deleteRequest(String requesterId, String requestId, Locale locale);
+    /**
+     * Soft-deletes a request owned by the given requester: its status becomes DELETED
+     * and the supplied reason is recorded. The row itself is never removed. A request
+     * that does not belong to the requester is treated as not found.
+     */
+    SaayamResponse<Void> deleteRequest(String requesterId, String requestId, String deletionReason, Locale locale);
 
     SaayamResponse<Request> cancelRequest(String requesterId, String requestId, Locale locale);
 

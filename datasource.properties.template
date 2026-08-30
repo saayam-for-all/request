@@ -1,0 +1,11 @@
+# Copy this file to datasource.properties and fill in your own values.
+# datasource.properties is git-ignored so real credentials are never committed.
+#
+# Local example:
+#   DB_URL=jdbc:postgresql://localhost:5432/postgres
+#
+# In a deployed environment these can be supplied as environment variables
+# (DB_URL / DB_USERNAME / DB_PASSWORD) instead of via this file.
+DB_URL=
+DB_USERNAME=
+DB_PASSWORD=

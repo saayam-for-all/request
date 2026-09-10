@@ -144,21 +144,21 @@ CREATE TABLE IF NOT EXISTS request_statuses (
     req_status_id SERIAL PRIMARY KEY,
     req_status VARCHAR(255) NOT NULL,
     req_status_desc VARCHAR(255),
-    last_updated_date TIMESTAMP
+    last_updated_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS request_priorities (
     req_priority_id SERIAL PRIMARY KEY,
     req_priority VARCHAR(255) NOT NULL,
     req_priority_desc VARCHAR(255),
-    last_updated_date TIMESTAMP
+    last_updated_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS request_types (
     req_type_id SERIAL PRIMARY KEY,
     req_type VARCHAR(255) NOT NULL,
     req_type_desc VARCHAR(255),
-    last_updated_date TIMESTAMP
+    last_updated_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS request_category (
@@ -185,15 +185,52 @@ CREATE TABLE IF NOT EXISTS request_isleadvol (
     req_islead_id SERIAL PRIMARY KEY,
     req_islead VARCHAR(15) NOT NULL,
     req_islead_desc VARCHAR(100),
-    last_updated_date TIMESTAMP
+    last_updated_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS request_for (
     req_for_id SERIAL PRIMARY KEY,
     req_for VARCHAR(255) NOT NULL,
     req_for_desc VARCHAR(255),
-    last_updated_date TIMESTAMP
+    last_updated_at TIMESTAMP
 );
+
+-- ==========================================================
+-- STEP 4b: Align reference-table timestamp column with the entities
+--
+-- These tables originally used last_updated_date; the entities (and the dev
+-- database) use last_updated_at. Rename in place when the old column is still
+-- present, so existing local databases pick up the change without being dropped.
+-- Newly created tables already have the new name, making this a no-op.
+-- ==========================================================
+DO '
+DECLARE
+    t text;
+BEGIN
+    FOREACH t IN ARRAY ARRAY[''request_statuses'', ''request_priorities'', ''request_types'',
+                             ''request_isleadvol'', ''request_for'']
+    LOOP
+        IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = ''virginia_dev_saayam_rdbms''
+              AND table_name = t
+              AND column_name = ''last_updated_date''
+        ) THEN
+            EXECUTE format(''ALTER TABLE virginia_dev_saayam_rdbms.%I RENAME COLUMN last_updated_date TO last_updated_at'', t);
+        END IF;
+    END LOOP;
+
+    -- the requests table used last_update_date (singular "update")
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = ''virginia_dev_saayam_rdbms''
+          AND table_name = ''requests''
+          AND column_name = ''last_update_date''
+    ) THEN
+        ALTER TABLE virginia_dev_saayam_rdbms.requests RENAME COLUMN last_update_date TO last_updated_at;
+    END IF;
+END;
+' LANGUAGE plpgsql;
 
 -- ==========================================================
 -- STEP 5: Additional Info Metadata Tables
@@ -234,7 +271,7 @@ CREATE TABLE IF NOT EXISTS requests (
     iscalamity BOOLEAN,
     submission_date TIMESTAMP,
     serviced_date TIMESTAMP,
-    last_update_date TIMESTAMP,
+    last_updated_at TIMESTAMP,
     deletion_reason VARCHAR(255),
     FOREIGN KEY (creator_id) REFERENCES users (user_id),
     FOREIGN KEY (req_status_id) REFERENCES request_statuses (req_status_id),

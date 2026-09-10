@@ -124,7 +124,7 @@ public class Request implements Serializable {
     @Column(name = "serviced_date", columnDefinition = "TIMESTAMP")
     private ZonedDateTime servicedAt;
 
-    @Column(name = "last_update_date", columnDefinition = "TIMESTAMP")
+    @Column(name = "last_updated_at", columnDefinition = "TIMESTAMP")
     private ZonedDateTime lastUpdatedAt;
 
     @Column(name = "deletion_reason", columnDefinition = "VARCHAR(255)")

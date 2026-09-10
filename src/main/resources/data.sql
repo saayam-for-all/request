@@ -1,7 +1,7 @@
 SET search_path TO virginia_dev_saayam_rdbms;
 
 -- Insert initial data into request_status table
-INSERT INTO request_statuses (req_status_id, req_status, req_status_desc, last_updated_date)
+INSERT INTO request_statuses (req_status_id, req_status, req_status_desc, last_updated_at)
 VALUES
     (0, 'UNSPECIFIED', 'Unspecified status', now()),
     (1, 'CREATED', 'Request has been created', now()),
@@ -15,7 +15,7 @@ VALUES
 ON CONFLICT (req_status_id) DO NOTHING;
 
 -- Insert initial data into request_priority table
-INSERT INTO request_priorities (req_priority_id, req_priority, req_priority_desc, last_updated_date)
+INSERT INTO request_priorities (req_priority_id, req_priority, req_priority_desc, last_updated_at)
 VALUES
     (0, 'UNSPECIFIED', 'Unspecified priority', now()),
     (1, 'LOW', 'Low priority', now()),
@@ -25,7 +25,7 @@ VALUES
 ON CONFLICT (req_priority_id) DO NOTHING;
 
 -- Insert initial data into request_type table
-INSERT INTO request_types (req_type_id, req_type, req_type_desc, last_updated_date)
+INSERT INTO request_types (req_type_id, req_type, req_type_desc, last_updated_at)
 VALUES
     (0, 'UNSPECIFIED', 'Unspecified type', now()),
     (1, 'IN_PERSON', 'In-person request', now()),
@@ -120,7 +120,7 @@ ON CONFLICT (cat_id) DO UPDATE SET
     cat_desc = EXCLUDED.cat_desc;
 
 -- Insert initial data into request_isleadvol table
-INSERT INTO request_isleadvol (req_islead_id, req_islead, req_islead_desc, last_updated_date)
+INSERT INTO request_isleadvol (req_islead_id, req_islead, req_islead_desc, last_updated_at)
 VALUES
     (0, 'NO', 'Contributes to the request under the direction of the lead', NOW()),
     (1, 'YES', 'The main point of contact with full authority over the request process', NOW())
@@ -137,7 +137,7 @@ VALUES
 ON CONFLICT (request_category_id) DO NOTHING;
 
 -- Insert initial data into request_for table
-INSERT INTO request_for (req_for_id, req_for, req_for_desc, last_updated_date)
+INSERT INTO request_for (req_for_id, req_for, req_for_desc, last_updated_at)
 VALUES
     (0, 'UNSPECIFIED', 'Unspecified request for', now()),
     (1, 'SELF', 'Request for self', now()),
@@ -1259,7 +1259,7 @@ ON CONFLICT (item_id) DO NOTHING;
 INSERT INTO requests (
     req_id, creator_id, req_for_id, req_cat_id, req_islead_id,
     req_type_id, req_priority_id, req_status_id,
-    req_loc, req_subj, req_desc, iscalamity, submission_date, last_update_date
+    req_loc, req_subj, req_desc, iscalamity, submission_date, last_updated_at
 )
 VALUES
     ('REQ-00-000-000-0001','SID-00-000-000-000-000-001',1,'1.1',0,1,2,1,'San Jose, CA','Weekly meal assistance','Need help arranging vegetarian meals for the household',false, NOW(), NOW()),

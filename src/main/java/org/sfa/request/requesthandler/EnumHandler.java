@@ -15,11 +15,15 @@ import java.util.Locale;
 @Slf4j
 public class EnumHandler extends BaseRequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> {
 
-    private static final EnumService enumService = context.getBean(EnumService.class);
+    private EnumService enumService;
 
     @Override
     public APIGatewayProxyResponseEvent handleRequest(APIGatewayProxyRequestEvent event, Context lambdaContext) {
         try {
+            if (enumService == null) {
+                enumService = context.getBean(EnumService.class);
+            }
+
             String path = event.getPath();
             String method = event.getHttpMethod();
 

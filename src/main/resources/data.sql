@@ -1,35 +1,34 @@
-SET search_path TO virginia_dev_saayam_rdbms;
+SET search_path TO virginia_dev_saayam_rdbms, public;  -- public holds the PostGIS types
 
 -- Insert initial data into request_status table
 INSERT INTO request_statuses (req_status_id, req_status, req_status_desc, last_updated_at)
 VALUES
-    (0, 'UNSPECIFIED', 'Unspecified status', now()),
-    (1, 'CREATED', 'Request has been created', now()),
-    (2, 'PENDING_VOLUNTEER_ASSIGNMENT', 'Pending volunteer assignment', now()),
-    (3, 'IN_PROGRESS', 'Request is in progress', now()),
-    (4, 'COMPLETED', 'Request has been completed', now()),
-    (5, 'CANCELLED', 'Request has been cancelled', now()),
-    (6, 'DELETED', 'Request has been deleted', now()),
-    (7, 'RATED_BY_REQUESTER', 'Request has been rated by requester', now()),
-    (8, 'RATED_BY_VOLUNTEER', 'Request has been rated by volunteer', now())
+    (0, 'CREATED', 'The request has been successfully submitted and is awaiting initial review', now()),
+    (1, 'MATCHING_VOLUNTEER', 'The request is currently being matched with a suitable volunteer', now()),
+    (2, 'IN_PROGRESS', 'A volunteer has accepted the request and is actively working on fulfilling it', now()),
+    (3, 'RESOLVED', 'The request has been successfully completed and no further action is required', now()),
+    (4, 'CANCELLED', 'The requester or administrator has officially canceled the request', now()),
+    (5, 'DELETED', 'The request has been permanently removed from the system', now()),
+    (6, 'RATED_BY_REQUESTER', 'The requester has provided a rating', now()),
+    (7, 'RATED_BY_VOLUNTEER', 'The volunteer has provided a rating', now()),
+    (8, 'VOLUNTEER_NOT_FOUND', 'Automatically flagged when no available volunteers match the request criteria within the timeframe', now()),
+    (9, 'VOLUNTEER_REASSIGNMENT', 'The assigned volunteer has dropped off and the request is being matched with another volunteer', now())
 ON CONFLICT (req_status_id) DO NOTHING;
 
 -- Insert initial data into request_priority table
 INSERT INTO request_priorities (req_priority_id, req_priority, req_priority_desc, last_updated_at)
 VALUES
-    (0, 'UNSPECIFIED', 'Unspecified priority', now()),
-    (1, 'LOW', 'Low priority', now()),
-    (2, 'MEDIUM', 'Medium priority', now()),
-    (3, 'HIGH', 'High priority', now()),
-    (4, 'CRITICAL', 'Note: we will NOT handle any life threatening use cases', now())
+    (0, 'LOW', 'not urgent/time sensitive and can wait for help', now()),
+    (1, 'MEDIUM', 'standard request; needs attention soon, within few days', now()),
+    (2, 'HIGH', 'urgent request and needs quick action', now()),
+    (3, 'CRITICAL', 'immediate help for a serious, non-life-threatening issue', now())
 ON CONFLICT (req_priority_id) DO NOTHING;
 
 -- Insert initial data into request_type table
 INSERT INTO request_types (req_type_id, req_type, req_type_desc, last_updated_at)
 VALUES
-    (0, 'UNSPECIFIED', 'Unspecified type', now()),
-    (1, 'IN_PERSON', 'In-person request', now()),
-    (2, 'REMOTE', 'Remote request', now())
+    (0, 'IN_PERSON', 'Help requires a volunteer to be physically present at a specific location to assist', now()),
+    (1, 'REMOTE', 'Help does not require the person to be there physically', now())
 ON CONFLICT (req_type_id) DO NOTHING;
 
 -- Insert initial data into help_categories table
@@ -139,9 +138,8 @@ ON CONFLICT (request_category_id) DO NOTHING;
 -- Insert initial data into request_for table
 INSERT INTO request_for (req_for_id, req_for, req_for_desc, last_updated_at)
 VALUES
-    (0, 'UNSPECIFIED', 'Unspecified request for', now()),
-    (1, 'SELF', 'Request for self', now()),
-    (2, 'OTHER', 'Request for others', now())
+    (0, 'SELF', 'For personal benefits of the individual', now()),
+    (1, 'OTHER', 'User is filing a request for others. This other person does NOT have an account within our system', now())
 ON CONFLICT (req_for_id) DO NOTHING;
 
 -- Country
@@ -1262,16 +1260,16 @@ INSERT INTO requests (
     req_loc, req_subj, req_desc, iscalamity, submission_date, last_updated_at
 )
 VALUES
-    ('REQ-00-000-000-0001','SID-00-000-000-000-000-001',1,'1.1',0,1,2,1,'San Jose, CA','Weekly meal assistance','Need help arranging vegetarian meals for the household',false, NOW(), NOW()),
-    ('REQ-00-000-000-0002','SID-00-000-000-000-000-001',1,'1.2',0,1,3,1,'San Jose, CA','Grocery shopping and delivery','Need groceries picked up and delivered this week',false, NOW(), NOW()),
-    ('REQ-00-000-000-0003','SID-00-000-000-000-000-001',1,'1.3.1',0,1,1,1,'Santa Clara, CA','Meal prep help','Looking for help preparing simple high protein meals',false, NOW(), NOW()),
-    ('REQ-00-000-000-0004','SID-00-000-000-000-000-001',2,'2.2',0,1,1,1,'Sunnyvale, CA','Borrow formal clothing','Need to borrow a formal outfit for an interview',false, NOW(), NOW()),
-    ('REQ-00-000-000-0005','SID-00-000-000-000-000-001',2,'2.3',1,1,4,2,'Oakland, CA','Emergency clothing assistance','Lost belongings in a flood and need clothing urgently',true, NOW(), NOW()),
-    ('REQ-00-000-000-0006','SID-00-000-000-000-000-001',1,'3.5',0,2,2,1,'Fremont, CA','Looking for a rental','Searching for a shared rental within budget',false, NOW(), NOW()),
-    ('REQ-00-000-000-0007','SID-00-000-000-000-000-001',1,'3.7',0,1,3,3,'San Mateo, CA','Move-in help','Need help loading and transporting boxes on moving day',false, NOW(), NOW()),
-    ('REQ-00-000-000-0008','SID-00-000-000-000-000-001',2,'5.4',0,2,2,1,'Palo Alto, CA','Medication reminders','Set up daily medication reminders for a family member',false, NOW(), NOW()),
-    ('REQ-00-000-000-0009','SID-00-000-000-000-000-001',2,'6.1',1,1,3,1,'Berkeley, CA','Senior relocation support','Help an elderly parent relocate to a smaller home',false, NOW(), NOW()),
-    ('REQ-00-000-000-0010','SID-00-000-000-000-000-001',2,'6.6',0,1,2,4,'Hayward, CA','Transport to appointment','Need a ride to and from a medical appointment',false, NOW(), NOW())
+    ('REQ-00-000-000-0001','SID-00-000-000-000-000-001',0,'1.1',0,0,1,0,ST_SetSRID(ST_MakePoint(-121.8863,37.3382),4326),'Weekly meal assistance','Need help arranging vegetarian meals for the household',false, NOW(), NOW()),
+    ('REQ-00-000-000-0002','SID-00-000-000-000-000-001',0,'1.2',0,0,2,0,ST_SetSRID(ST_MakePoint(-121.8863,37.3382),4326),'Grocery shopping and delivery','Need groceries picked up and delivered this week',false, NOW(), NOW()),
+    ('REQ-00-000-000-0003','SID-00-000-000-000-000-001',0,'1.3.1',0,0,0,0,ST_SetSRID(ST_MakePoint(-121.9552,37.3541),4326),'Meal prep help','Looking for help preparing simple high protein meals',false, NOW(), NOW()),
+    ('REQ-00-000-000-0004','SID-00-000-000-000-000-001',1,'2.2',0,0,0,0,ST_SetSRID(ST_MakePoint(-122.0363,37.3688),4326),'Borrow formal clothing','Need to borrow a formal outfit for an interview',false, NOW(), NOW()),
+    ('REQ-00-000-000-0005','SID-00-000-000-000-000-001',1,'2.3',1,0,3,1,ST_SetSRID(ST_MakePoint(-122.2712,37.8044),4326),'Emergency clothing assistance','Lost belongings in a flood and need clothing urgently',true, NOW(), NOW()),
+    ('REQ-00-000-000-0006','SID-00-000-000-000-000-001',0,'3.5',0,1,1,0,ST_SetSRID(ST_MakePoint(-121.9886,37.5485),4326),'Looking for a rental','Searching for a shared rental within budget',false, NOW(), NOW()),
+    ('REQ-00-000-000-0007','SID-00-000-000-000-000-001',0,'3.7',0,0,2,2,ST_SetSRID(ST_MakePoint(-122.3255,37.5630),4326),'Move-in help','Need help loading and transporting boxes on moving day',false, NOW(), NOW()),
+    ('REQ-00-000-000-0008','SID-00-000-000-000-000-001',1,'5.4',0,1,1,0,ST_SetSRID(ST_MakePoint(-122.1430,37.4419),4326),'Medication reminders','Set up daily medication reminders for a family member',false, NOW(), NOW()),
+    ('REQ-00-000-000-0009','SID-00-000-000-000-000-001',1,'6.1',1,0,2,0,ST_SetSRID(ST_MakePoint(-122.2730,37.8715),4326),'Senior relocation support','Help an elderly parent relocate to a smaller home',false, NOW(), NOW()),
+    ('REQ-00-000-000-0010','SID-00-000-000-000-000-001',1,'6.6',0,0,1,3,ST_SetSRID(ST_MakePoint(-122.0808,37.6688),4326),'Transport to appointment','Need a ride to and from a medical appointment',false, NOW(), NOW())
 ON CONFLICT (req_id) DO NOTHING;
 
 -- Keep request_id_seq ahead of the seeded ids, otherwise the first request

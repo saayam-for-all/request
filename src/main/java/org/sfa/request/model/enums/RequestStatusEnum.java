@@ -4,15 +4,16 @@ import lombok.Getter;
 
 @Getter
 public enum RequestStatusEnum {
-    UNSPECIFIED(0),
-    CREATED(1),
-    PENDING_VOLUNTEER_ASSIGNMENT(2),
-    IN_PROGRESS(3),
-    COMPLETED(4),
-    CANCELLED(5),
-    DELETED(6),
-    RATED_BY_REQUESTER(7),
-    RATED_BY_VOLUNTEER(8);
+    CREATED(0),
+    MATCHING_VOLUNTEER(1),
+    IN_PROGRESS(2),
+    RESOLVED(3),
+    CANCELLED(4),
+    DELETED(5),
+    RATED_BY_REQUESTER(6),
+    RATED_BY_VOLUNTEER(7),
+    VOLUNTEER_NOT_FOUND(8),
+    VOLUNTEER_REASSIGNMENT(9);
 
     private final int id;
 

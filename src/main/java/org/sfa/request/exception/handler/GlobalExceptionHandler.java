@@ -32,9 +32,9 @@ public class GlobalExceptionHandler {
     private final MessageSource messageSource;
 
     /**
-     * Bean-validation failures on request bodies (for example a blank requestId or a
-     * missing deletionReason). Without this they fall through to the catch-all handler
-     * and are reported as 500s.
+     * Bean-validation failures on request bodies (a blank requestId, a missing
+     * deletionReason). Without this they fall through to the catch-all and are
+     * reported as 500s.
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<SaayamResponse<Void>> handleValidationException(

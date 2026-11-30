@@ -11,8 +11,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.sfa.request.exception.types.InvalidRequestException;
 import org.sfa.request.response.PagedResponse;
 import org.sfa.request.model.entity.Request;
-import org.sfa.request.dto.RequestDTO;
 import org.sfa.request.dto.DeleteRequestDTO;
+import org.sfa.request.dto.RequestDTO;
 import org.sfa.request.dto.RequestKeyDTO;
 import org.sfa.request.service.api.RequestService;
 import org.sfa.request.response.SaayamResponse;
@@ -35,6 +35,10 @@ import java.util.List;
 import java.util.Locale;
 import org.springframework.web.multipart.MultipartFile;
 import java.util.Map;
+import org.sfa.request.dto.GetHelpRequestsDTO;
+import org.sfa.request.dto.UserHelpRequestsDTO;
+import org.sfa.request.dto.RequestUpdateDTO;
+import org.sfa.request.dto.AdminRequestDTO;
 /**
  * ClassName: RequestController
  * Package: org.sfa.request.controller
@@ -170,6 +174,60 @@ public class RequestController {
         return ResponseEntity.ok(response);
     }
 
+    @GetMapping("/help-requests")
+    public ResponseEntity<SaayamResponse<PagedResponse<GetHelpRequestsDTO>>> getAllHelpRequests(Pageable pageable, HttpServletRequest request) {
+        Locale locale = localeResolver.resolveLocale(request);
+
+        SaayamResponse<PagedResponse<GetHelpRequestsDTO>> response =
+                requestService.getAllHelpRequests(pageable, locale);
+
+        return ResponseEntity.ok(response);
+     }
+
+     @PostMapping("/help-requests")
+public ResponseEntity<SaayamResponse<PagedResponse<GetHelpRequestsDTO>>> getUserHelpRequests(
+        @RequestBody UserHelpRequestsDTO userHelpRequestsDTO,
+        HttpServletRequest request
+) {
+    Locale locale = localeResolver.resolveLocale(request);
+
+    int page = userHelpRequestsDTO.getPage() != null
+            ? userHelpRequestsDTO.getPage()
+            : 0;
+
+    int size = userHelpRequestsDTO.getSize() != null
+            ? userHelpRequestsDTO.getSize()
+            : 10;
+
+    SaayamResponse<PagedResponse<GetHelpRequestsDTO>> response =
+            requestService.getUserHelpRequests(
+                    userHelpRequestsDTO.getUserId(),
+                    page,
+                    size,
+                    locale
+            );
+
+    return ResponseEntity.ok(response);
+}
+
+    @GetMapping("/admin/requests")
+public ResponseEntity<SaayamResponse<PagedResponse<AdminRequestDTO>>> getAdminRequests(
+        Pageable pageable,
+        HttpServletRequest request
+) {
+
+    Locale locale =
+            localeResolver.resolveLocale(request);
+
+    SaayamResponse<PagedResponse<AdminRequestDTO>> response =
+            requestService.getAdminRequests(
+                    pageable,
+                    locale
+            );
+
+    return ResponseEntity.ok(response);
+}
+
     @GetMapping
     public ResponseEntity<SaayamResponse<PagedResponse<Request>>> getRequests(
             @RequestParam @NotNull String requesterId,
@@ -181,25 +239,26 @@ public class RequestController {
         return ResponseEntity.ok(response);
     }
 
-    @PutMapping("/{requestId}")
-    public ResponseEntity<SaayamResponse<Request>> updateRequest(
-            @PathVariable @NotNull String requestId,
-            @RequestBody @Valid RequestDTO requestDTO,
-            HttpServletRequest request
-    ) {
-        Locale locale = localeResolver.resolveLocale(request);
-        SaayamResponse<Request> response = requestService.updateRequest(
-                requestDTO.getRequesterId(),
-                requestId,
-                requestDTO,
-                locale
-        );
+    @PutMapping
+     public ResponseEntity<SaayamResponse<Request>> updateRequest(@RequestBody @Valid RequestUpdateDTO requestUpdateDTO, HttpServletRequest request) {
+
+        Locale locale =
+                localeResolver.resolveLocale(request);
+
+        SaayamResponse<Request> response =
+                requestService.updateRequest(
+                        requestUpdateDTO,
+                        locale
+                );
+
         return ResponseEntity.ok(response);
-    }
+}
 
     @Operation(
             summary = "Delete a request",
-            description = "Marks the requester's own request as DELETED and records the reason. The row is retained."
+            description = "Marks the creator's own request as DELETED and records the reason. "
+                    + "The row is retained. requestId, creatorId and deletionReason are sent "
+                    + "in the JSON body; there are no path or query parameters."
     )
     @DeleteMapping
     public ResponseEntity<SaayamResponse<Void>> deleteRequest(
@@ -208,7 +267,7 @@ public class RequestController {
     ) {
         Locale locale = localeResolver.resolveLocale(request);
         SaayamResponse<Void> response = requestService.deleteRequest(
-                deleteRequestDTO.getRequesterId(),
+                deleteRequestDTO.getCreatorId(),
                 deleteRequestDTO.getRequestId(),
                 deleteRequestDTO.getDeletionReason(),
                 locale
@@ -224,17 +283,6 @@ public class RequestController {
     ) {
         Locale locale = localeResolver.resolveLocale(request);
         SaayamResponse<Request> response = requestService.cancelRequest(requesterId, requestId, locale);
-        return ResponseEntity.ok(response);
-    }
-
-    @PostMapping("/additional-fields")
-    public ResponseEntity<SaayamResponse<Map<String, Object>>> getAdditionalFields(
-            @RequestBody @Valid RequestKeyDTO requestKey,
-            HttpServletRequest request
-    ) {
-        Locale locale = localeResolver.resolveLocale(request);
-        SaayamResponse<Map<String, Object>> response =
-                requestService.getAdditionalFieldsByRequestId(requestKey.getRequestId(), locale);
         return ResponseEntity.ok(response);
     }
 
@@ -288,6 +336,18 @@ public class RequestController {
         Locale locale = localeResolver.resolveLocale(request);
         requestServiceImpl.deleteAttachment(requesterId, requestId, fileName, locale);
         return ResponseEntity.ok(Map.of("message", "Attachment deleted successfully"));
+    }
+
+
+    @PostMapping("/additional-fields")
+    public ResponseEntity<SaayamResponse<Map<String, Object>>> getAdditionalFields(
+            @RequestBody @Valid RequestKeyDTO requestKey,
+            HttpServletRequest request
+    ) {
+        Locale locale = localeResolver.resolveLocale(request);
+        SaayamResponse<Map<String, Object>> response =
+                requestService.getAdditionalFieldsByRequestId(requestKey.getRequestId(), locale);
+        return ResponseEntity.ok(response);
     }
 
 }

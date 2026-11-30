@@ -1,9 +1,15 @@
 package org.sfa.request.service.impl;
 
 import org.sfa.request.constant.SaayamStatusCode;
+import org.sfa.request.dto.GuestDetailsDTO;
 import org.sfa.request.dto.ReqAddInfoDTO;
+import org.sfa.request.dto.RequestUpdateDTO;
+import org.sfa.request.dto.AdminRequestDTO;
+import org.sfa.request.service.api.UserLambdaService;
+import org.sfa.request.model.enums.RequestForEnum;
 import org.sfa.request.response.PagedResponse;
 import org.sfa.request.dto.RequestDTO;
+import org.sfa.request.dto.GetHelpRequestsDTO;
 import org.sfa.request.exception.types.ConflictException;
 import org.sfa.request.exception.types.EnumUnspecifiedException;
 import org.sfa.request.exception.types.InvalidRequestException;
@@ -11,6 +17,7 @@ import org.sfa.request.exception.types.NotFoundException;
 import org.sfa.request.model.entity.*;
 import org.sfa.request.model.enums.RequestStatusEnum;
 import org.sfa.request.repository.*;
+import org.sfa.request.model.enums.RequestTypeEnum;
 import org.sfa.request.response.SaayamResponse;
 import lombok.RequiredArgsConstructor;
 import org.sfa.request.service.api.RequestService;
@@ -25,16 +32,24 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import org.sfa.request.dto.NearestVolunteerDto;
+import org.sfa.request.dto.StepFunctionInputDTO;
+import org.sfa.request.dto.UpdateVolunteerLocationResponse;
+import org.sfa.request.service.api.GeoSpatialService;
+import org.sfa.request.service.api.NotificationLambdaService;
+import org.sfa.request.service.api.StepFunctionService;
+
+
 import java.io.File;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.stream.Collectors;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 
 import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -45,6 +60,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import org.springframework.beans.factory.annotation.Value;
 import lombok.extern.slf4j.Slf4j;
+import org.sfa.request.dto.FileAttachmentDTO;
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.PrecisionModel;
+
+
+import org.sfa.request.dto.VolunteerRequestActionDTO;
+import org.sfa.request.model.entity.VolunteerAssigned;
+
 /**
  * ClassName: RequestServiceImpl
  * Package: org.sfa.request.service.impl
@@ -84,6 +109,7 @@ public class RequestServiceImpl implements RequestService {
     private static final Logger logger = LoggerFactory.getLogger(RequestServiceImpl.class);
 
     private final RequestRepository requestRepository;
+    private final RequestGuestDetailsRepository requestGuestDetailsRepository;
     private final RequestStatusRepository requestStatusRepository;
     private final RequestIsLeadVolunteerRepository requestIsLeadVolunteerRepository;
     private final RequestPriorityRepository requestPriorityRepository;
@@ -93,6 +119,11 @@ public class RequestServiceImpl implements RequestService {
     private final MessageSource messageSource;
     private final ReqAddInfoRepository reqAddInfoRepository;
     private final UserRepository userRepository;
+    private final UserLambdaService userLambdaService;
+    private final GeoSpatialService geoSpatialService;
+    private final NotificationLambdaService notificationLambdaService;
+    private final StepFunctionService stepFunctionService;
+    private final VolunteerAssignedRepository volunteerAssignedRepository;
 
     private final S3Client s3Client;
     @Value("${saayam.s3.buckets.usPrivate}")
@@ -116,8 +147,8 @@ public class RequestServiceImpl implements RequestService {
 
         validateEnumIds(requestDTO, locale);
 
-        String userTimezone = getUserTimezone(requesterId);
-        logger.info("User timezone for {}: {}", requesterId, userTimezone);
+        //String userTimezone = getUserTimezone(requesterId);
+        //logger.info("User timezone for {}: {}", requesterId, userTimezone);
 
         RequestPriority requestPriority = getRequestPriority(requestDTO.getRequestPriority().getRequestPriorityId(), locale);
         RequestType requestType = getRequestType(requestDTO.getRequestType().getRequestTypeId(), locale);
@@ -126,8 +157,46 @@ public class RequestServiceImpl implements RequestService {
         RequestStatus requestStatus = getRequestStatus(RequestStatusEnum.CREATED.getId(), locale);
         RequestIsLeadVolunteer isLeadVolunteer = getIsLeadVolunteer(requestDTO.getIsLeadVolunteer(), locale);
 
+        String creatorId = requesterId;
+        String beneficiaryId = requesterId;
+
+        if (requestFor.getRequestForId()
+                == RequestForEnum.OTHER.getId()) {
+
+            if (requestDTO.getGuestDetails() == null) {
+                throw new InvalidRequestException(
+                        "Guest details are required when request is for OTHER"
+                );
+            }
+
+            logger.info(
+                    "Request is for OTHER. Resolving beneficiary SID..."
+            );
+
+            beneficiaryId =
+                    userLambdaService.getOrCreateUser(
+                            requestDTO
+                    );
+
+            logger.info(
+                    "Resolved creatorId={}, beneficiaryId={}",
+                    creatorId,
+                    beneficiaryId
+            );
+        }
+
+        String userTimezone =
+                getUserTimezone(beneficiaryId);
+
+        logger.info(
+            "User timezone for beneficiary {}: {}",
+            beneficiaryId,
+            userTimezone
+        );
+
         Request request = buildRequest(
-                requesterId,
+                creatorId,
+                beneficiaryId,
                 requestDTO,
                 requestPriority,
                 requestType,
@@ -141,6 +210,28 @@ public class RequestServiceImpl implements RequestService {
                     requestRepository.save(request)
             );
 
+            if (requestFor.getRequestForId() == 1 && requestDTO.getGuestDetails() != null) {
+                GuestDetailsDTO guestDTO = requestDTO.getGuestDetails();
+
+                RequestGuestDetails guestDetails = RequestGuestDetails.builder()
+                        .requestId(savedRequest.getRequestId())
+                        .userId(beneficiaryId)
+                        .reqFname(guestDTO.getReqFname())
+                        .reqLname(guestDTO.getReqLname())
+                        .reqEmail(guestDTO.getReqEmail())
+                        .reqPhone(guestDTO.getReqPhone())
+                        .reqAge(guestDTO.getReqAge())
+                        .reqGender(guestDTO.getReqGender())
+                        .reqPrefLang(guestDTO.getReqPrefLang())
+                        .build();
+
+                withRetry("insertGuestDetails", 3, () -> {
+                    requestGuestDetailsRepository.save(guestDetails);
+                    return null;
+                });
+
+            }
+
             if (requestDTO.getAdditionalFields() != null
                     && !requestDTO.getAdditionalFields().isEmpty()) {
                 withRetry("insertAdditionalFields", 3, () -> {
@@ -150,7 +241,20 @@ public class RequestServiceImpl implements RequestService {
                     return null;
                 });
             }
+            if (requestDTO.getFiles() != null && !requestDTO.getFiles().isEmpty()) {
+                withRetry("uploadAttachmentsOnCreate", 3, () -> {
+                attachFilesToRequest(
+                        savedRequest,
+                        Collections.emptyList(),
+                        0,
+                        requestDTO.getFiles(),
+                        locale
+                );
+                return null;
+                });
+                }
 
+            handleInPersonVolunteerMatching(savedRequest, requestDTO);
             logger.info("Created request with ID: {}", savedRequest.getRequestId());
             String message = messageSource.getMessage("success.requestCreated", new Object[]{savedRequest.getRequestId()}, locale);
             return SaayamResponse.success(SaayamStatusCode.REQUEST_CREATED, message, savedRequest);
@@ -171,8 +275,8 @@ public class RequestServiceImpl implements RequestService {
 
     @Override
     @Transactional(readOnly = true)
-    public SaayamResponse<Request> getRequestById(String requesterId, String requestId, Locale locale) {
-        Request request = findActiveRequest(requesterId, requestId, locale);
+    public SaayamResponse<Request> getRequestById(String creatorId, String requestId, Locale locale) {
+        Request request = findActiveRequest(creatorId, requestId, locale);
         logger.info("Retrieved request with ID: {}", requestId);
         String message = messageSource.getMessage("success.requestFound", new Object[]{requestId}, locale);
         return SaayamResponse.success(SaayamStatusCode.SUCCESS, message, request);
@@ -180,44 +284,175 @@ public class RequestServiceImpl implements RequestService {
 
     @Override
     @Transactional(readOnly = true)
-    public SaayamResponse<PagedResponse<Request>> getRequests(String requesterId, Pageable pageable, Locale locale) {
+    public SaayamResponse<PagedResponse<Request>> getRequests(String creatorId, Pageable pageable, Locale locale) {
         Sort sort = pageable.getSort().isSorted() ? pageable.getSort() : Sort.by(Sort.Direction.DESC, "requestId");
         Pageable sortedPageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort);
-        Page<Request> requests = requestRepository.findAllActiveByRequesterId(requesterId, RequestStatusEnum.DELETED.getId(), sortedPageable);
+        Page<Request> requests = requestRepository.findAllActiveByCreatorId(creatorId, RequestStatusEnum.DELETED.getId(), sortedPageable);
 
         PagedResponse<Request> pagedResponse = new PagedResponse<>(requests);
 
-        logger.info("Retrieved {} requests for requester ID: {}", requests.getContent().size(), requesterId);
+        logger.info("Retrieved {} requests for requester ID: {}", requests.getContent().size(), creatorId);
         String message = messageSource.getMessage("success.requestsRetrieved", null, locale);
         return SaayamResponse.success(SaayamStatusCode.SUCCESS, message, pagedResponse);
     }
 
     @Override
-    @Transactional
-    public SaayamResponse<Request> updateRequest(String requesterId, String requestId, RequestDTO requestDTO, Locale locale) {
-        Request request = findActiveRequest(requesterId, requestId, locale);
+    @Transactional(readOnly = true)
+    public SaayamResponse<PagedResponse<GetHelpRequestsDTO>> getAllHelpRequests(Pageable pageable, Locale locale) {
+        Page<GetHelpRequestsDTO> requests =
+                requestRepository.findAllHelpRequests(
+                        RequestStatusEnum.DELETED.getId(),
+                        pageable
+                );
 
-        if (request.getRequestStatus().getRequestStatusId() == RequestStatusEnum.CANCELLED.getId()) {
-            throw new InvalidRequestException(
-                    messageSource.getMessage("error.updateCancelledRequest", new Object[]{requestId}, locale)
-            );
-        }
+        PagedResponse<GetHelpRequestsDTO> pagedResponse =
+                new PagedResponse<>(requests);
 
-        updateRequestFields(request, requestDTO, locale);
-        request.setLastUpdatedAt(ZonedDateTime.now());
-        Request updatedRequest = requestRepository.save(request);
+        String message = messageSource.getMessage(
+                "success.requestsRetrieved",
+                null,
+                locale
+        );
 
-        logger.info("Updated request with ID: {}", requestId);
-        String message = messageSource.getMessage("success.requestUpdated", new Object[]{requestId}, locale);
-        return SaayamResponse.success(SaayamStatusCode.REQUEST_UPDATED, message, updatedRequest);
+        return SaayamResponse.success(
+                SaayamStatusCode.REQUESTS_RETRIEVED,
+                message,
+                pagedResponse
+        );
     }
 
     @Override
-    @Transactional
-    public SaayamResponse<Void> deleteRequest(String requesterId, String requestId, String deletionReason, Locale locale) {
-        if (requesterId == null || requesterId.isBlank()) {
+    @Transactional(readOnly = true)
+    public SaayamResponse<PagedResponse<GetHelpRequestsDTO>> getUserHelpRequests(String userId, int page, int size, Locale locale) {
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(Sort.Direction.DESC, "lastUpdatedAt")
+        );
+
+        Page<GetHelpRequestsDTO> requests =
+                requestRepository.findHelpRequestsByUserId(
+                        userId,
+                        RequestStatusEnum.DELETED.getId(),
+                        pageable
+                );
+
+        PagedResponse<GetHelpRequestsDTO> pagedResponse =
+                new PagedResponse<>(requests);
+
+        String message = messageSource.getMessage(
+                "success.requestsRetrieved",
+                null,
+                locale
+        );
+
+        return SaayamResponse.success(
+                SaayamStatusCode.REQUESTS_RETRIEVED,
+                message,
+                pagedResponse
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SaayamResponse<PagedResponse<AdminRequestDTO>> getAdminRequests(
+            Pageable pageable,
+            Locale locale
+    ) {
+
+        Page<AdminRequestDTO> requests =
+                requestRepository.findAdminRequests(
+                        RequestStatusEnum.DELETED.getId(),
+                        pageable
+                );
+
+        PagedResponse<AdminRequestDTO> pagedResponse =
+                new PagedResponse<>(requests);
+
+        String message = messageSource.getMessage(
+                "success.requestsRetrieved",
+                null,
+                locale
+        );
+
+        return SaayamResponse.success(
+                SaayamStatusCode.REQUESTS_RETRIEVED,
+                message,
+                pagedResponse
+        );
+    }
+
+   @Override
+   @Transactional
+   public SaayamResponse<Request> updateRequest(RequestUpdateDTO requestUpdateDTO, Locale locale) {
+
+        String creatorId = requestUpdateDTO.getCreatorId();
+        String requestId = requestUpdateDTO.getRequestId();
+
+        Request request = findActiveRequest(
+                creatorId,
+                requestId,
+                locale
+        );
+
+        if (request.getRequestStatus().getRequestStatusId()
+                == RequestStatusEnum.CANCELLED.getId()) {
+
             throw new InvalidRequestException(
-                    messageSource.getMessage("error.missingRequesterId", null, locale));
+                    messageSource.getMessage(
+                            "error.updateCancelledRequest",
+                            new Object[]{requestId},
+                            locale
+                    )
+            );
+        }
+
+        updateRequestFields(
+                request,
+                requestUpdateDTO,
+                locale
+        );
+
+        updateGuestDetails(
+                requestId,
+                requestUpdateDTO.getGuestDetails()
+        );
+
+        replaceAdditionalInfo(
+                requestId,
+                requestUpdateDTO.getAdditionalFields(),
+                creatorId
+        );
+
+        request.setLastUpdatedAt(ZonedDateTime.now());
+
+        Request updatedRequest =
+                requestRepository.save(request);
+
+        logger.info(
+                "Updated request with ID: {}",
+                requestId
+        );
+
+        String message = messageSource.getMessage(
+                "success.requestUpdated",
+                new Object[]{requestId},
+                locale
+        );
+
+        return SaayamResponse.success(
+                SaayamStatusCode.REQUEST_UPDATED,
+                message,
+                updatedRequest
+        );
+}
+
+    @Override
+    @Transactional
+    public SaayamResponse<Void> deleteRequest(String creatorId, String requestId, String deletionReason, Locale locale) {
+        if (creatorId == null || creatorId.isBlank()) {
+            throw new InvalidRequestException(
+                    messageSource.getMessage("error.missingCreatorId", null, locale));
         }
         if (requestId == null || requestId.isBlank()) {
             throw new InvalidRequestException(
@@ -230,7 +465,7 @@ public class RequestServiceImpl implements RequestService {
 
         // Ownership check: the lookup is scoped to the requester, so a request that
         // belongs to somebody else is reported as not found rather than deleted.
-        Request request = findRequestIncludingDeleted(requesterId, requestId, locale);
+        Request request = findRequestIncludingDeleted(creatorId, requestId, locale);
 
         if (request.getRequestStatus().getRequestStatusId() == RequestStatusEnum.DELETED.getId()) {
             throw new ConflictException(
@@ -243,15 +478,36 @@ public class RequestServiceImpl implements RequestService {
         request.setLastUpdatedAt(ZonedDateTime.now());
         requestRepository.save(request);
 
-        logger.info("Soft-deleted request {} for requester {} (reason: {})", requestId, requesterId, deletionReason);
+        logger.info("Soft-deleted request {} for requester {} (reason: {})", requestId, creatorId, deletionReason);
         String message = messageSource.getMessage("success.requestDeleted", new Object[]{requestId}, locale);
         return SaayamResponse.success(SaayamStatusCode.REQUEST_DELETED, message, null);
     }
+    
+    
+    /*@Override
+    @Transactional
+    public SaayamResponse<Void> deleteRequest(String creatorId, String requestId, Locale locale) {
+        Request request = findRequestIncludingDeleted(creatorId, requestId, locale);
+
+        if (request.getRequestStatus().getRequestStatusId() != RequestStatusEnum.DELETED.getId()) {
+            RequestStatus deletedStatus = getRequestStatus(RequestStatusEnum.DELETED.getId(), locale);
+            request.setRequestStatus(deletedStatus);
+            request.setLastUpdatedAt(ZonedDateTime.now());
+            requestRepository.save(request);
+
+            logger.info("Deleted request with ID: {}", requestId);
+            String message = messageSource.getMessage("success.requestDeleted", new Object[]{requestId}, locale);
+            return SaayamResponse.success(SaayamStatusCode.REQUEST_DELETED, message, null);
+        } else {
+            throw new ConflictException(
+                    messageSource.getMessage("error.requestAlreadyDeleted", new Object[]{requestId}, locale));
+        }
+    }*/
 
     @Override
     @Transactional
-    public SaayamResponse<Request> cancelRequest(String requesterId, String requestId, Locale locale) {
-        Request request = findActiveRequest(requesterId, requestId, locale);
+    public SaayamResponse<Request> cancelRequest(String creatorId, String requestId, Locale locale) {
+        Request request = findActiveRequest(creatorId, requestId, locale);
 
         if (request.getRequestStatus().getRequestStatusId() == RequestStatusEnum.CANCELLED.getId()) {
             throw new InvalidRequestException(
@@ -271,8 +527,8 @@ public class RequestServiceImpl implements RequestService {
 
     @Override
     @Transactional
-    public SaayamResponse<Request> resumeRequest(String requesterId, String requestId, Locale locale) {
-        Request request = findActiveRequest(requesterId, requestId, locale);
+    public SaayamResponse<Request> resumeRequest(String creatorId, String requestId, Locale locale) {
+        Request request = findActiveRequest(creatorId, requestId, locale);
 
         if (request.getRequestStatus().getRequestStatusId() != RequestStatusEnum.CANCELLED.getId()) {
             throw new InvalidRequestException(
@@ -348,22 +604,23 @@ public class RequestServiceImpl implements RequestService {
                 ));
     }
 
-    private Request findActiveRequest(String requesterId, String requestId, Locale locale) {
-        return requestRepository.findActiveByRequestIdAndRequesterId(requestId, requesterId, RequestStatusEnum.DELETED.getId())
+    private Request findActiveRequest(String creatorId, String requestId, Locale locale) {
+        return requestRepository.findActiveByRequestIdAndCreatorId(requestId, creatorId, RequestStatusEnum.DELETED.getId())
                 .orElseThrow(() -> new NotFoundException(
-                        messageSource.getMessage("error.requestNotFound", new Object[]{requestId, requesterId}, locale)
+                        messageSource.getMessage("error.requestNotFound", new Object[]{requestId, creatorId}, locale)
                 ));
     }
 
-    private Request findRequestIncludingDeleted(String requesterId, String requestId, Locale locale) {
-        return requestRepository.findByRequestIdAndRequesterIdIncludingDeleted(requestId, requesterId)
+    private Request findRequestIncludingDeleted(String creatorId, String requestId, Locale locale) {
+        return requestRepository.findByRequestIdAndCreatorIdIncludingDeleted(requestId, creatorId)
                 .orElseThrow(() -> new NotFoundException(
-                        messageSource.getMessage("error.requestNotFound", new Object[]{requestId, requesterId}, locale)
+                        messageSource.getMessage("error.requestNotFound", new Object[]{requestId, creatorId}, locale)
                 ));
     }
 
     private Request buildRequest(
-            String requesterId,
+            String creatorId,
+            String beneficiaryId,
             RequestDTO requestDTO,
             RequestPriority requestPriority,
             RequestType requestType,
@@ -374,14 +631,27 @@ public class RequestServiceImpl implements RequestService {
     ) {
         ZonedDateTime now = ZonedDateTime.now();
         return Request.builder()
-                .requesterId(requesterId)
+                .creatorId(creatorId)
+                .beneficiaryId(beneficiaryId)
                 .requestStatus(requestStatus)
                 .requestPriority(requestPriority)
                 .requestType(requestType)
                 .helpCategory(helpCategory)
                 .requestFor(requestFor)
                 .isLeadVolunteer(isLeadVolunteer)
-                .requestLocation(requestDTO.getRequestLocation())
+                .leadVolunteerId(
+                        requestDTO.getIsLeadVolunteer() != null
+                        && requestDTO.getIsLeadVolunteer() == 1
+                        ? creatorId
+                        : null
+                )
+
+                .requestLocation(
+                        createPoint(
+                                requestDTO.getLatitude(),
+                                requestDTO.getLongitude()
+                        )
+                )
                 .requestSubject(requestDTO.getRequestSubject())
                 .requestDescription(requestDTO.getRequestDescription())
                 .audioRequestDescription(requestDTO.getAudioRequestDescription())
@@ -394,33 +664,170 @@ public class RequestServiceImpl implements RequestService {
                 .build();
     }
 
-    private void updateRequestFields(Request request, RequestDTO requestDTO, Locale locale) {
-        Optional.ofNullable(requestDTO.getRequestPriority())
-                .ifPresent(priority -> request.setRequestPriority(getRequestPriority(priority.getRequestPriorityId(), locale)));
+    private void updateRequestFields(Request request, RequestUpdateDTO requestUpdateDTO, Locale locale) {
+        Optional.ofNullable(requestUpdateDTO.getRequestStatus())
+            .ifPresent(status ->
+                    request.setRequestStatus(
+                            getRequestStatus(
+                                    status.getRequestStatusId(),
+                                    locale
+                            )
+                    )
+            );
 
-        Optional.ofNullable(requestDTO.getRequestType())
-                .ifPresent(type -> request.setRequestType(getRequestType(type.getRequestTypeId(), locale)));
+        Optional.ofNullable(requestUpdateDTO.getRequestPriority())
+                .ifPresent(priority ->
+                        request.setRequestPriority(
+                                getRequestPriority(
+                                        priority.getRequestPriorityId(),
+                                        locale
+                                )
+                        )
+                );
 
-        Optional.ofNullable(requestDTO.getHelpCategory())
-                .ifPresent(cat -> request.setHelpCategory(getHelpCategory(cat.getCatId(), locale)));
+        Optional.ofNullable(requestUpdateDTO.getRequestType())
+                .ifPresent(type ->
+                        request.setRequestType(
+                                getRequestType(
+                                        type.getRequestTypeId(),
+                                        locale
+                                )
+                        )
+                );
 
-        Optional.ofNullable(requestDTO.getRequestFor())
-                .ifPresent(requestFor -> request.setRequestFor(getRequestFor(requestFor.getRequestForId(), locale)));
+        Optional.ofNullable(requestUpdateDTO.getHelpCategory())
+                .ifPresent(cat ->
+                        request.setHelpCategory(
+                                getHelpCategory(
+                                        cat.getCatId(),
+                                        locale
+                                )
+                        )
+                );
 
-        Optional.ofNullable(requestDTO.getRequestLocation()).ifPresent(request::setRequestLocation);
-        Optional.ofNullable(requestDTO.getRequestSubject()).ifPresent(request::setRequestSubject);
+        Optional.ofNullable(requestUpdateDTO.getRequestFor())
+                .ifPresent(requestFor ->
+                        request.setRequestFor(
+                                getRequestFor(
+                                        requestFor.getRequestForId(),
+                                        locale
+                                )
+                        )
+                );
 
-        Optional.ofNullable(requestDTO.getRequestDescription()).ifPresent(request::setRequestDescription);
-        Optional.ofNullable(requestDTO.getIsCalamity()).ifPresent(request::setIsCalamity);
-        Optional.ofNullable(requestDTO.getRequestDocumentLink()).ifPresent(request::setRequestDocumentLink);
+        if (requestUpdateDTO.getLatitude() != null
+        || requestUpdateDTO.getLongitude() != null) {
 
-        Optional.ofNullable(requestDTO.getAudioRequestDescription()).ifPresent(request::setAudioRequestDescription);
+    request.setRequestLocation(
+            createPoint(
+                    requestUpdateDTO.getLatitude(),
+                    requestUpdateDTO.getLongitude()
+            )
+    );
+}
 
-        Optional.ofNullable(requestDTO.getIsLeadVolunteer())
-                .ifPresent(volId -> request.setIsLeadVolunteer(getIsLeadVolunteer(volId, locale)));
+        Optional.ofNullable(requestUpdateDTO.getRequestSubject())
+                .ifPresent(request::setRequestSubject);
 
-        Optional.ofNullable(requestDTO.getServicedAt()).ifPresent(request::setServicedAt);
+        Optional.ofNullable(requestUpdateDTO.getRequestDescription())
+                .ifPresent(request::setRequestDescription);
+
+        Optional.ofNullable(requestUpdateDTO.getAudioRequestDescription())
+                .ifPresent(request::setAudioRequestDescription);
+
+        Optional.ofNullable(requestUpdateDTO.getIsCalamity())
+                .ifPresent(request::setIsCalamity);
+
+        Optional.ofNullable(requestUpdateDTO.getRequestDocumentLink())
+                .ifPresent(request::setRequestDocumentLink);
+
+        Optional.ofNullable(requestUpdateDTO.getIsLeadVolunteer())
+        .ifPresent(volId -> {
+
+            request.setIsLeadVolunteer(
+                    getIsLeadVolunteer(volId, locale)
+            );
+
+            if (volId == 1) {
+                request.setLeadVolunteerId(
+                        requestUpdateDTO.getCreatorId()
+                );
+            } else {
+                request.setLeadVolunteerId(null);
+            }
+        });
+
+        Optional.ofNullable(requestUpdateDTO.getServicedAt())
+                .ifPresent(request::setServicedAt);
     }
+
+    private void updateGuestDetails(String requestId, GuestDetailsDTO guestDetailsDTO) {
+
+        if (guestDetailsDTO == null) {
+            return;
+        }
+
+        RequestGuestDetails guestDetails =
+                requestGuestDetailsRepository
+                        .findById(requestId)
+                        .orElse(
+                                RequestGuestDetails.builder()
+                                        .requestId(requestId)
+                                        .build()
+                        );
+
+        guestDetails.setReqFname(
+                guestDetailsDTO.getReqFname()
+        );
+
+        guestDetails.setReqLname(
+                guestDetailsDTO.getReqLname()
+        );
+
+        guestDetails.setReqEmail(
+                guestDetailsDTO.getReqEmail()
+        );
+
+        guestDetails.setReqPhone(
+                guestDetailsDTO.getReqPhone()
+        );
+
+        guestDetails.setReqAge(
+                guestDetailsDTO.getReqAge()
+        );
+
+        guestDetails.setReqGender(
+                guestDetailsDTO.getReqGender()
+        );
+
+        guestDetails.setReqPrefLang(
+                guestDetailsDTO.getReqPrefLang()
+        );
+
+        requestGuestDetailsRepository.save(guestDetails);
+}
+
+    private void replaceAdditionalInfo(String requestId, Map<String, Object> additionalFields, String creatorId) {
+
+        if (additionalFields == null) {
+            return;
+        }
+
+        reqAddInfoRepository.deleteByReqId(requestId);
+
+        if (additionalFields.isEmpty()) {
+            return;
+        }
+
+        String userTimezone =
+                getUserTimezone(creatorId);
+
+        insertAdditionalInfo(
+                requestId,
+                additionalFields,
+                userTimezone
+        );
+}
 
     @Override
     @Transactional(readOnly = true)
@@ -730,6 +1137,144 @@ public class RequestServiceImpl implements RequestService {
                     .build());
         }
     }
+
+    private Point createPoint(Double latitude, Double longitude) {
+
+    if (latitude == null && longitude == null) {
+        return null;
+    }
+
+    if (latitude == null || longitude == null) {
+        throw new InvalidRequestException(
+                "Both latitude and longitude are required"
+        );
+    }
+
+    if (latitude < -90 || latitude > 90) {
+        throw new InvalidRequestException(
+                "Latitude must be between -90 and 90"
+        );
+    }
+
+    if (longitude < -180 || longitude > 180) {
+        throw new InvalidRequestException(
+                "Longitude must be between -180 and 180"
+        );
+    }
+
+    GeometryFactory geometryFactory =
+            new GeometryFactory(
+                    new PrecisionModel(),
+                    4326
+            );
+
+    Point point = geometryFactory.createPoint(
+            new Coordinate(longitude, latitude)
+    );
+
+    point.setSRID(4326);
+
+    return point;
+}
+
+    @Override
+@Transactional
+public SaayamResponse<String> processVolunteerAction(
+        VolunteerRequestActionDTO actionDTO,
+        Locale locale) {
+
+    if (actionDTO == null
+            || actionDTO.getRequestId() == null
+            || actionDTO.getRequestId().isBlank()
+            || actionDTO.getVolunteerId() == null
+            || actionDTO.getVolunteerId().isBlank()
+            || actionDTO.getAction() == null
+            || actionDTO.getAction().isBlank()) {
+
+        throw new InvalidRequestException(
+                "requestId, volunteerId and action are required"
+        );
+    }
+
+    String requestId = actionDTO.getRequestId().trim();
+    String volunteerId = actionDTO.getVolunteerId().trim();
+    String action = actionDTO.getAction().trim().toUpperCase();
+
+    // ----------------------------
+    // DECLINE
+    // ----------------------------
+    if ("DECLINE".equals(action)) {
+
+        logger.info(
+                "Volunteer {} declined request {}",
+                volunteerId,
+                requestId
+        );
+
+        return SaayamResponse.success(
+                SaayamStatusCode.REQUEST_VOLUNTEER_DECLINED,
+                "Volunteer declined request",
+                "DECLINED"
+        );
+    }
+
+    if (!"ACCEPT".equals(action)) {
+        throw new InvalidRequestException(
+                "Action must be ACCEPT or DECLINE"
+        );
+    }
+
+    // ----------------------------
+    // ACCEPT - atomic claim
+    // ----------------------------
+    int updated =
+            requestRepository.assignLeadVolunteerIfUnassigned(
+                    requestId,
+                    volunteerId
+            );
+
+    // Someone else already accepted
+    if (updated == 0) {
+
+        logger.info(
+                "Volunteer {} could not accept request {} because it is already assigned",
+                volunteerId,
+                requestId
+        );
+
+        throw new ConflictException(
+                "Request is already assigned to another volunteer"
+        );
+    }
+
+    LocalDateTime now =
+            LocalDateTime.now(ZoneOffset.UTC);
+
+    VolunteerAssigned assignment =
+            VolunteerAssigned.builder()
+                    .requestId(requestId)
+                    .volunteerId(volunteerId)
+                    .volunteerType("LEAD")
+                    .lastUpdateDate(now)
+                    .lastUpdatedAt(now)
+                    .build();
+
+    volunteerAssignedRepository.save(assignment);
+
+    logger.info(
+            "Volunteer {} accepted request {} and became lead volunteer",
+            volunteerId,
+            requestId
+    );
+
+    return SaayamResponse.success(
+            SaayamStatusCode.REQUEST_VOLUNTEER_ACCEPTED,
+            "Volunteer assigned successfully",
+            "ACCEPTED"
+    );
+}
+
+
     //    surajAlluri_filesAttachment_53
     @Transactional
     public List<String> uploadMultipleAttachments(
@@ -900,6 +1445,94 @@ public class RequestServiceImpl implements RequestService {
             return false;
         }
     }
+
+    private void attachFilesToRequest(
+        Request request,
+        List<String> existing,
+        int existingCount,
+        List<FileAttachmentDTO> files,
+        Locale locale) {
+
+    if (files == null || files.isEmpty()) {
+        return;
+    }
+
+    if (existingCount + files.size() > 5) {
+        throw new InvalidRequestException("Maximum 5 attachments allowed");
+    }
+
+    List<String> allowed = Arrays.stream(allowedMimeCsv.split(","))
+            .map(String::trim)
+            .toList();
+
+    List<String> newPaths = new ArrayList<>();
+
+    for (FileAttachmentDTO file : files) {
+
+        String fileNameRaw = file.getFileName();
+        String base64 = file.getBase64();
+        String contentType = file.getContentType();
+
+        if (fileNameRaw == null || base64 == null || contentType == null) {
+            throw new InvalidRequestException("Invalid file payload");
+        }
+
+        byte[] fileBytes;
+
+        try {
+            fileBytes = Base64.getDecoder().decode(base64);
+        } catch (Exception e) {
+            throw new InvalidRequestException("Invalid base64 format");
+        }
+
+        if (fileBytes.length > maxBytes) {
+            throw new InvalidRequestException("File size exceeds limit");
+        }
+
+        if (!allowed.contains(contentType)) {
+            throw new InvalidRequestException("Invalid file type");
+        }
+
+        String cleanFileName = fileNameRaw
+                .replaceAll("\\s+", "_")
+                .replaceAll("[^a-zA-Z0-9._-]", "");
+
+        String finalFileName =
+                request.getRequestId() + "_" +
+                System.currentTimeMillis() + "_" +
+                cleanFileName;
+
+        String key =
+                "requests/" +
+                request.getRequestId() +
+                "/helpRequestFiles/" +
+                finalFileName;
+
+        try {
+            s3Client.putObject(
+                    PutObjectRequest.builder()
+                            .bucket(bucket)
+                            .key(key)
+                            .contentType(contentType)
+                            .build(),
+                    RequestBody.fromBytes(fileBytes)
+            );
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to upload file", e);
+        }
+
+        String s3Path = "s3://" + bucket + "/" + key;
+        newPaths.add(s3Path);
+    }
+
+    List<String> allPaths = new ArrayList<>(existing);
+    allPaths.addAll(newPaths);
+
+    request.setRequestDocumentLink(toJson(allPaths));
+    requestRepository.save(request);
+}
+
+
     @Transactional
     public List<String> uploadBase64Attachments(
             String requesterId,
@@ -968,4 +1601,108 @@ public class RequestServiceImpl implements RequestService {
         requestRepository.save(request);
         return responseUrls;
     }
+        private void handleInPersonVolunteerMatching(Request savedRequest, RequestDTO requestDTO) {
+                Integer requestTypeId =
+                savedRequest.getRequestType() != null
+                    ? savedRequest.getRequestType().getRequestTypeId()
+                    : null;
+
+                if (requestTypeId == null
+                        || requestTypeId != RequestTypeEnum.IN_PERSON.getId()) {
+
+                        logger.info(
+                                "Skipping volunteer matching for requestId={}, requestTypeId={}",
+                                savedRequest.getRequestId(),
+                                requestTypeId
+                        );
+
+                        return;
+                }
+
+                Double latitude = requestDTO.getLatitude();
+Double longitude = requestDTO.getLongitude();
+
+if (latitude == null || longitude == null) {
+
+    logger.info(
+            "No coordinates available for requestId={}",
+            savedRequest.getRequestId()
+    );
+
+    return;
+}
+
+                try {
+                        RequestStatus pendingStatus =
+        requestStatusRepository.findById(
+                RequestStatusEnum.MATCHING_VOLUNTEER.getId()
+        ).orElseThrow(() ->
+                new IllegalStateException(
+                        "MATCHING_VOLUNTEER status not found"
+                )
+        );
+
+savedRequest.setRequestStatus(pendingStatus);
+savedRequest.setLastUpdatedAt(ZonedDateTime.now());
+
+requestRepository.save(savedRequest);
+
+logger.info(
+        "Request {} moved to MATCHING_VOLUNTEER",
+        savedRequest.getRequestId()
+);
+
+                        StepFunctionInputDTO input =
+                                StepFunctionInputDTO.builder()
+                                        .requestId(savedRequest.getRequestId())
+
+                                        .requesterId(savedRequest.getCreatorId())
+
+                                        .requestTypeId(requestTypeId)
+
+                                        .helpCategoryId(
+                                                savedRequest.getHelpCategory() != null
+                                                        ? savedRequest.getHelpCategory().getCatId()
+                                                        : null
+                                        )
+
+                                        .helpCategoryName(
+                                                savedRequest.getHelpCategory() != null
+                                                        ? savedRequest.getHelpCategory().getCatName()
+                                                        : null
+                                        )
+
+                                        .requestSubject(savedRequest.getRequestSubject())
+                                        .requestDescription(savedRequest.getRequestDescription())
+
+                                        .requestLocation(null)
+
+                                        .latitude(requestDTO.getLatitude())
+                                        .longitude(requestDTO.getLongitude())
+
+                                        .volunteerLimit(10)
+                                        .volunteerRadius(25.0)
+                                        .distanceUnit("km")
+                                        .build();
+
+                        String executionArn =
+                                stepFunctionService.startExecution(input);
+
+                        logger.info(
+                                "Volunteer matching workflow started for requestId={}, executionArn={}",
+                                savedRequest.getRequestId(),
+                                executionArn
+                        );
+
+                } catch (Exception ex) {
+
+                        logger.warn(
+                                "Volunteer matching workflow failed for requestId={}: {}",
+                                savedRequest.getRequestId(),
+                                ex.getMessage(),
+                                ex
+                        );
+                }
+        }
+
 }

@@ -14,4 +14,5 @@ public class EnumsResponse {
     private Map<Integer, String> requestPriority;
     private Map<Integer, String> requestStatus;
     private Map<Integer, String> requestType;
+    private Map<Integer, String> requestIsLeadVolunteer;
 }

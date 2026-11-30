@@ -1,8 +1,12 @@
 -- ==========================================================
 -- STEP 0: Create schema
 -- ==========================================================
+-- req_loc / created_loc are PostGIS points, so the extension must be present.
+-- If this fails, install PostGIS (Stack Builder on Windows) before running the script.
+CREATE EXTENSION IF NOT EXISTS postgis;
+
 CREATE SCHEMA IF NOT EXISTS virginia_dev_saayam_rdbms;
-SET search_path TO virginia_dev_saayam_rdbms;
+SET search_path TO virginia_dev_saayam_rdbms, public;  -- public holds the PostGIS types
 
 -- ==========================================================
 -- STEP 0b: One-time migration to the renamed tables
@@ -26,6 +30,60 @@ BEGIN
         DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.request_status CASCADE;
         DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.request_priority CASCADE;
         DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.request_type CASCADE;
+    END IF;
+END;
+' LANGUAGE plpgsql;
+
+-- ==========================================================
+-- STEP 0c: One-time migration to the deployed enum numbering
+--
+-- The lookup tables used to be seeded as 0=UNSPECIFIED, 1=CREATED, ... which does
+-- not match the deployed database (0=CREATED, 1=MATCHING_VOLUNTEER, ...). Those ids
+-- are foreign keys, so rows seeded under the old numbering now mean something else.
+-- When the legacy UNSPECIFIED row is still present, drop the seeded tables so the
+-- rest of this script and data.sql recreate them with the deployed numbering.
+-- Once migrated the guard is false forever, so repeat runs change nothing.
+-- ==========================================================
+DO '
+DECLARE
+    legacy boolean := false;
+BEGIN
+    -- the table is read through EXECUTE so it is only planned once we know it exists
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = ''virginia_dev_saayam_rdbms'' AND table_name = ''request_statuses''
+    ) THEN
+        EXECUTE ''SELECT EXISTS (SELECT 1 FROM virginia_dev_saayam_rdbms.request_statuses
+                                 WHERE req_status_id = 0 AND req_status = ''''UNSPECIFIED'''')''
+        INTO legacy;
+    END IF;
+
+    IF legacy THEN
+        DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.req_add_info CASCADE;
+        DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.requests CASCADE;
+        DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.request_statuses CASCADE;
+        DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.request_priorities CASCADE;
+        DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.request_types CASCADE;
+        DROP TABLE IF EXISTS virginia_dev_saayam_rdbms.request_for CASCADE;
+    END IF;
+END;
+' LANGUAGE plpgsql;
+
+-- ==========================================================
+-- STEP 0d: req_loc became a PostGIS point
+--
+-- Older local databases have req_loc as VARCHAR holding addresses, which cannot be
+-- cast to geometry. Replace the column when it is still text; no-op afterwards.
+-- ==========================================================
+DO '
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = ''virginia_dev_saayam_rdbms'' AND table_name = ''requests''
+          AND column_name = ''req_loc'' AND data_type = ''character varying''
+    ) THEN
+        ALTER TABLE virginia_dev_saayam_rdbms.requests DROP COLUMN req_loc;
+        ALTER TABLE virginia_dev_saayam_rdbms.requests ADD COLUMN req_loc geometry(Point,4326);
     END IF;
 END;
 ' LANGUAGE plpgsql;
@@ -263,7 +321,8 @@ CREATE TABLE IF NOT EXISTS requests (
     req_type_id INT NOT NULL,
     req_priority_id INT NOT NULL,
     req_status_id INT NOT NULL,
-    req_loc VARCHAR(125),
+    req_loc geometry(Point,4326),
+    created_loc geometry(Point,4326),
     req_subj VARCHAR(125) NOT NULL,
     req_desc VARCHAR(255) NOT NULL,
     req_doc_link TEXT,
@@ -273,6 +332,9 @@ CREATE TABLE IF NOT EXISTS requests (
     serviced_date TIMESTAMP,
     last_updated_at TIMESTAMP,
     deletion_reason VARCHAR(255),
+    beneficiary_id VARCHAR(255),
+    lead_volunteer_id VARCHAR(255),
+    to_public BOOLEAN,
     FOREIGN KEY (creator_id) REFERENCES users (user_id),
     FOREIGN KEY (req_status_id) REFERENCES request_statuses (req_status_id),
     FOREIGN KEY (req_priority_id) REFERENCES request_priorities (req_priority_id),
@@ -285,6 +347,10 @@ CREATE TABLE IF NOT EXISTS requests (
 ALTER TABLE virginia_dev_saayam_rdbms.requests ADD COLUMN IF NOT EXISTS iscalamity BOOLEAN;
 ALTER TABLE virginia_dev_saayam_rdbms.requests ADD COLUMN IF NOT EXISTS req_doc_link TEXT;
 ALTER TABLE virginia_dev_saayam_rdbms.requests ADD COLUMN IF NOT EXISTS deletion_reason VARCHAR(255);
+ALTER TABLE virginia_dev_saayam_rdbms.requests ADD COLUMN IF NOT EXISTS created_loc geometry(Point,4326);
+ALTER TABLE virginia_dev_saayam_rdbms.requests ADD COLUMN IF NOT EXISTS beneficiary_id VARCHAR(255);
+ALTER TABLE virginia_dev_saayam_rdbms.requests ADD COLUMN IF NOT EXISTS lead_volunteer_id VARCHAR(255);
+ALTER TABLE virginia_dev_saayam_rdbms.requests ADD COLUMN IF NOT EXISTS to_public BOOLEAN;
 
 CREATE OR REPLACE FUNCTION virginia_dev_saayam_rdbms.generate_request_id()
 RETURNS TRIGGER AS '

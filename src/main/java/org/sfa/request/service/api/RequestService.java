@@ -4,8 +4,11 @@ import org.sfa.request.response.PagedResponse;
 import org.sfa.request.model.entity.Request;
 import org.sfa.request.dto.RequestDTO;
 import org.sfa.request.response.SaayamResponse;
-
+import org.sfa.request.dto.GetHelpRequestsDTO;
 import org.springframework.data.domain.Pageable;
+import org.sfa.request.dto.RequestUpdateDTO;
+import org.sfa.request.dto.AdminRequestDTO;
+import org.sfa.request.dto.VolunteerRequestActionDTO;
 
 import java.util.Locale;
 import java.util.Map;
@@ -45,18 +48,39 @@ public interface RequestService {
 
     SaayamResponse<PagedResponse<Request>> getRequests(String requesterId, Pageable pageable, Locale locale);
 
-    SaayamResponse<Request> updateRequest(String requesterId, String requestId, RequestDTO requestDTO, Locale locale);
+    SaayamResponse<Request> updateRequest( RequestUpdateDTO requestUpdateDTO, Locale locale);
 
-    /**
-     * Soft-deletes a request owned by the given requester: its status becomes DELETED
-     * and the supplied reason is recorded. The row itself is never removed. A request
-     * that does not belong to the requester is treated as not found.
-     */
-    SaayamResponse<Void> deleteRequest(String requesterId, String requestId, String deletionReason, Locale locale);
+    SaayamResponse<Void> deleteRequest(String creatorId, String requestId, String deletionReason, Locale locale);
 
     SaayamResponse<Request> cancelRequest(String requesterId, String requestId, Locale locale);
 
     SaayamResponse<Request> resumeRequest(String requesterId, String requestId, Locale locale);
 
+    SaayamResponse<PagedResponse<GetHelpRequestsDTO>> getAllHelpRequests(
+        Pageable pageable,
+        Locale locale
+    );
+
+    SaayamResponse<PagedResponse<GetHelpRequestsDTO>> getUserHelpRequests(
+        String userId,
+        int page,
+        int size,
+        Locale locale
+    );
+
+    SaayamResponse<PagedResponse<AdminRequestDTO>> getAdminRequests(
+        Pageable pageable,
+        Locale locale
+    );
+
+    /**
+     * Returns the additional-info fields recorded against a request, reconstructed
+     * into list / value / nested-map shapes for the frontend.
+     */
     SaayamResponse<Map<String, Object>> getAdditionalFieldsByRequestId(String requestId, Locale locale);
+
+    SaayamResponse<String> processVolunteerAction(
+        VolunteerRequestActionDTO actionDTO,
+        Locale locale
+    );
 }

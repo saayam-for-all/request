@@ -11,8 +11,7 @@ VALUES
     (5, 'DELETED', 'The request has been permanently removed from the system', now()),
     (6, 'RATED_BY_REQUESTER', 'The requester has provided a rating', now()),
     (7, 'RATED_BY_VOLUNTEER', 'The volunteer has provided a rating', now()),
-    (8, 'VOLUNTEER_NOT_FOUND', 'Automatically flagged when no available volunteers match the request criteria within the timeframe', now()),
-    (9, 'VOLUNTEER_REASSIGNMENT', 'The assigned volunteer has dropped off and the request is being matched with another volunteer', now())
+    (8, 'VOLUNTEER_NOT_FOUND', 'Automatically flagged when no available volunteers match the request criteria within the timeframe', now())
 ON CONFLICT (req_status_id) DO NOTHING;
 
 -- Insert initial data into request_priority table

@@ -12,8 +12,7 @@ public enum RequestStatusEnum {
     DELETED(5),
     RATED_BY_REQUESTER(6),
     RATED_BY_VOLUNTEER(7),
-    VOLUNTEER_NOT_FOUND(8),
-    VOLUNTEER_REASSIGNMENT(9);
+    VOLUNTEER_NOT_FOUND(8);
 
     private final int id;
 

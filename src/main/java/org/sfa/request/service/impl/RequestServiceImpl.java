@@ -145,6 +145,15 @@ public class RequestServiceImpl implements RequestService {
             );
         }
 
+        // Attachments are validated up front, before any database write and before the
+        // first S3 putObject. S3 writes are not transactional: validating inside the
+        // upload loop meant a file rejected halfway through a batch left the files
+        // already uploaded orphaned in the bucket, with no request pointing at them.
+        List<ValidatedFile> validatedFiles =
+                (requestDTO.getFiles() == null || requestDTO.getFiles().isEmpty())
+                        ? List.of()
+                        : validateAttachments(requestDTO.getFiles(), 0);
+
         validateEnumIds(requestDTO, locale);
 
         //String userTimezone = getUserTimezone(requesterId);
@@ -241,18 +250,12 @@ public class RequestServiceImpl implements RequestService {
                     return null;
                 });
             }
-            if (requestDTO.getFiles() != null && !requestDTO.getFiles().isEmpty()) {
+            if (!validatedFiles.isEmpty()) {
                 withRetry("uploadAttachmentsOnCreate", 3, () -> {
-                attachFilesToRequest(
-                        savedRequest,
-                        Collections.emptyList(),
-                        0,
-                        requestDTO.getFiles(),
-                        locale
-                );
-                return null;
+                    uploadValidatedFiles(savedRequest, Collections.emptyList(), validatedFiles);
+                    return null;
                 });
-                }
+            }
 
             handleInPersonVolunteerMatching(savedRequest, requestDTO);
             logger.info("Created request with ID: {}", savedRequest.getRequestId());
@@ -1446,91 +1449,179 @@ public SaayamResponse<String> processVolunteerAction(
         }
     }
 
-    private void attachFilesToRequest(
-        Request request,
-        List<String> existing,
-        int existingCount,
-        List<FileAttachmentDTO> files,
-        Locale locale) {
+    /**
+     * A file that has passed every validation check, holding the decoded bytes so the
+     * upload stage does no further parsing or checking.
+     */
+    private record ValidatedFile(
+            String cleanFileName,
+            String contentType,
+            byte[] bytes
+    ) {}
 
-    if (files == null || files.isEmpty()) {
-        return;
+    /**
+     * Validates a whole batch of attachments and returns them decoded. Throws on the
+     * first problem, so no caller uploads anything unless every file is acceptable.
+     *
+     * @param existingValidCount attachments already stored against the request, counted
+     *                           towards the five-file cap
+     */
+    private List<ValidatedFile> validateAttachments(
+            List<FileAttachmentDTO> files,
+            int existingValidCount) {
+
+        if (files == null || files.isEmpty()) {
+            return List.of();
+        }
+
+        if (existingValidCount + files.size() > 5) {
+            throw new InvalidRequestException("Maximum 5 attachments allowed");
+        }
+
+        // Lowercased on both sides: content types arrive from browsers in mixed case,
+        // so a case-sensitive match rejected legitimate uploads such as "IMAGE/PNG".
+        Set<String> allowed = Arrays.stream(allowedMimeCsv.split(","))
+                .map(String::trim)
+                .map(String::toLowerCase)
+                .collect(Collectors.toSet());
+
+        // Derived from configuration rather than hardcoded, so the message cannot go
+        // stale if saayam.s3.maxBytes changes. Whole numbers print as "2 MB", not "2.0 MB".
+        double mb = maxBytes / 1048576.0;
+        String limit = (mb == Math.rint(mb))
+                ? String.format("%.0f MB", mb)
+                : String.format("%.1f MB", mb);
+        List<ValidatedFile> validated = new ArrayList<>();
+
+        for (FileAttachmentDTO file : files) {
+
+            if (file.getFileName() == null || file.getFileName().isBlank()
+                    || file.getBase64() == null || file.getBase64().isBlank()
+                    || file.getContentType() == null || file.getContentType().isBlank()) {
+                throw new InvalidRequestException("Invalid file payload");
+            }
+
+            String contentType = file.getContentType().trim().toLowerCase();
+
+            if (!allowed.contains(contentType)) {
+                throw new InvalidRequestException("Invalid file type: " + file.getFileName());
+            }
+
+            // Estimate the decoded size from the base64 length and reject early, so an
+            // oversized payload is never decoded into memory. The 2-byte allowance
+            // covers base64 padding, which would otherwise make a file sitting exactly
+            // on the limit look slightly too large.
+            if ((long) file.getBase64().length() * 3 / 4 > maxBytes + 2) {
+                throw new InvalidRequestException(
+                        "File size exceeds " + limit + ": " + file.getFileName());
+            }
+
+            byte[] bytes;
+            try {
+                bytes = Base64.getDecoder().decode(file.getBase64());
+            } catch (IllegalArgumentException e) {
+                throw new InvalidRequestException("Invalid base64 format: " + file.getFileName());
+            }
+
+            if (bytes.length == 0) {
+                throw new InvalidRequestException("File is empty: " + file.getFileName());
+            }
+
+            if (bytes.length > maxBytes) {
+                throw new InvalidRequestException(
+                        "File size exceeds " + limit + ": " + file.getFileName());
+            }
+
+            String cleanFileName = file.getFileName()
+                    .replaceAll("\\s+", "_")
+                    .replaceAll("[^a-zA-Z0-9._-]", "");
+
+            validated.add(new ValidatedFile(cleanFileName, contentType, bytes));
+        }
+
+        return validated;
     }
 
-    if (existingCount + files.size() > 5) {
-        throw new InvalidRequestException("Maximum 5 attachments allowed");
-    }
+    /**
+     * Uploads files that validateAttachments has already cleared, records their paths
+     * on the request, and returns their display URLs.
+     *
+     * If any upload fails partway through, every object already written in this call is
+     * deleted again, so a half-finished batch leaves nothing behind in the bucket.
+     *
+     * Call this only with validated files.
+     */
+    private List<String> uploadValidatedFiles(
+            Request request,
+            List<String> existingPaths,
+            List<ValidatedFile> files) {
 
-    List<String> allowed = Arrays.stream(allowedMimeCsv.split(","))
-            .map(String::trim)
-            .toList();
+        List<String> allPaths = new ArrayList<>(existingPaths);
+        List<String> responseUrls = new ArrayList<>();
+        List<String> uploadedKeys = new ArrayList<>();
 
-    List<String> newPaths = new ArrayList<>();
-
-    for (FileAttachmentDTO file : files) {
-
-        String fileNameRaw = file.getFileName();
-        String base64 = file.getBase64();
-        String contentType = file.getContentType();
-
-        if (fileNameRaw == null || base64 == null || contentType == null) {
-            throw new InvalidRequestException("Invalid file payload");
-        }
-
-        byte[] fileBytes;
+        String requestId = request.getRequestId();
 
         try {
-            fileBytes = Base64.getDecoder().decode(base64);
+            for (ValidatedFile f : files) {
+                // nanoTime, not currentTimeMillis: a batch uploaded inside the same
+                // millisecond would otherwise generate the same key twice and the
+                // second file would overwrite the first.
+                String key = "requests/" + requestId + "/helpRequestFiles/"
+                        + requestId + "_" + System.nanoTime()
+                        + "_" + f.cleanFileName();
+
+                s3Client.putObject(
+                        PutObjectRequest.builder()
+                                .bucket(bucket)
+                                .key(key)
+                                .contentType(f.contentType())
+                                .build(),
+                        RequestBody.fromBytes(f.bytes())
+                );
+
+                uploadedKeys.add(key);
+
+                String s3Path = "s3://" + bucket + "/" + key;
+
+                allPaths.add(s3Path);
+                responseUrls.add(buildFileUrlFromS3Path(s3Path));
+            }
         } catch (Exception e) {
-            throw new InvalidRequestException("Invalid base64 format");
-        }
+            for (String k : uploadedKeys) {
+                try {
+                    s3Client.deleteObject(
+                            DeleteObjectRequest.builder()
+                                    .bucket(bucket)
+                                    .key(k)
+                                    .build()
+                    );
+                } catch (Exception ex) {
+                    logger.warn(
+                            "Failed to clean up S3 object {}: {}",
+                            k,
+                            ex.getMessage()
+                    );
+                }
+            }
 
-        if (fileBytes.length > maxBytes) {
-            throw new InvalidRequestException("File size exceeds limit");
-        }
-
-        if (!allowed.contains(contentType)) {
-            throw new InvalidRequestException("Invalid file type");
-        }
-
-        String cleanFileName = fileNameRaw
-                .replaceAll("\\s+", "_")
-                .replaceAll("[^a-zA-Z0-9._-]", "");
-
-        String finalFileName =
-                request.getRequestId() + "_" +
-                System.currentTimeMillis() + "_" +
-                cleanFileName;
-
-        String key =
-                "requests/" +
-                request.getRequestId() +
-                "/helpRequestFiles/" +
-                finalFileName;
-
-        try {
-            s3Client.putObject(
-                    PutObjectRequest.builder()
-                            .bucket(bucket)
-                            .key(key)
-                            .contentType(contentType)
-                            .build(),
-                    RequestBody.fromBytes(fileBytes)
-            );
-        } catch (Exception e) {
             throw new RuntimeException("Failed to upload file", e);
         }
 
-        String s3Path = "s3://" + bucket + "/" + key;
-        newPaths.add(s3Path);
+        request.setRequestDocumentLink(toJson(allPaths));
+        requestRepository.save(request);
+
+        return responseUrls;
     }
 
-    List<String> allPaths = new ArrayList<>(existing);
-    allPaths.addAll(newPaths);
-
-    request.setRequestDocumentLink(toJson(allPaths));
-    requestRepository.save(request);
-}
+    /** Maps the raw map payload of uploadBase64Attachments onto the validated DTO. */
+    private FileAttachmentDTO toFileAttachmentDTO(Map<String, String> file) {
+        return new FileAttachmentDTO(
+                file.get("fileName"),
+                file.get("base64"),
+                file.get("contentType")
+        );
+    }
 
 
     @Transactional
@@ -1543,64 +1634,26 @@ public SaayamResponse<String> processVolunteerAction(
         if (files == null || files.isEmpty()) {
             throw new InvalidRequestException("No files provided");
         }
+
         Request request = findActiveRequest(requesterId, requestId, locale);
-        List<String> existing = parseAttachmentPaths(request.getRequestDocumentLink());
+
+        List<String> existing =
+                parseAttachmentPaths(request.getRequestDocumentLink());
+
         List<String> validExisting = existing.stream()
                 .filter(path -> doesFileExist(getKey(path)))
                 .toList();
-        if (validExisting.size() + files.size() > 5) {
-            throw new InvalidRequestException("Maximum 5 attachments allowed");
-        }
-        List<String> allowed = Arrays.stream(allowedMimeCsv.split(","))
-                .map(String::trim)
+
+        List<FileAttachmentDTO> fileDTOs = files.stream()
+                .map(this::toFileAttachmentDTO)
                 .toList();
-        List<String> newPaths = new ArrayList<>();
-        List<String> responseUrls = new ArrayList<>();
-        for (Map<String, String> file : files) {
-            String fileNameRaw = file.get("fileName");
-            String base64 = file.get("base64");
-            String contentType = file.get("contentType");
-            if (fileNameRaw == null || base64 == null || contentType == null) {
-                throw new InvalidRequestException("Invalid file payload");
-            }
-            byte[] fileBytes;
-            try {
-                fileBytes = Base64.getDecoder().decode(base64);
-            } catch (Exception e) {
-                throw new InvalidRequestException("Invalid base64 format");
-            }
-            if (fileBytes.length > maxBytes) {
-                throw new InvalidRequestException("File size exceeds limit");
-            }
-            if (!allowed.contains(contentType)) {
-                throw new InvalidRequestException("Invalid file type");
-            }
-            String cleanFileName = fileNameRaw
-                    .replaceAll("\\s+", "_")
-                    .replaceAll("[^a-zA-Z0-9._-]", "");
-            String finalFileName = requestId + "_" + System.currentTimeMillis() + "_" + cleanFileName;
-            String key = "requests/" + requestId + "/helpRequestFiles/" + finalFileName;
-            try {
-                s3Client.putObject(
-                        PutObjectRequest.builder()
-                                .bucket(bucket)
-                                .key(key)
-                                .contentType(contentType)
-                                .build(),
-                        RequestBody.fromBytes(fileBytes)
-                );
-            } catch (Exception e) {
-                throw new RuntimeException("Failed to upload file", e);
-            }
-            String s3Path = "s3://" + bucket + "/" + key;
-            newPaths.add(s3Path);
-            responseUrls.add(buildFileUrlFromS3Path(s3Path));
-        }
-        existing.addAll(newPaths);
-        request.setRequestDocumentLink(toJson(existing));
-        requestRepository.save(request);
-        return responseUrls;
+
+        List<ValidatedFile> validated =
+                validateAttachments(fileDTOs, validExisting.size());
+
+        return uploadValidatedFiles(request, existing, validated);
     }
+
         private void handleInPersonVolunteerMatching(Request savedRequest, RequestDTO requestDTO) {
                 Integer requestTypeId =
                 savedRequest.getRequestType() != null

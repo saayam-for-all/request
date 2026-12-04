@@ -253,6 +253,7 @@
                         <testInclude>**/AdditionalFieldsControllerTest.java</testInclude>
                         <testInclude>**/RequestHandlerTest.java</testInclude>
                         <testInclude>**/EnumServiceImplTest.java</testInclude>
+                        <testInclude>**/CreateRequestAttachmentsTest.java</testInclude>
                         <testInclude>**/EnumControllerTest.java</testInclude>
                     </testIncludes>
                 </configuration>

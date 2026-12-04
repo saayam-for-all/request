@@ -81,7 +81,7 @@ class EnumServiceImplTest {
                 status(0, "CREATED"), status(1, "MATCHING_VOLUNTEER"), status(2, "IN_PROGRESS"),
                 status(3, "RESOLVED"), status(4, "CANCELLED"), status(5, "DELETED"),
                 status(6, "RATED_BY_REQUESTER"), status(7, "RATED_BY_VOLUNTEER"),
-                status(8, "VOLUNTEER_NOT_FOUND"), status(9, "VOLUNTEER_REASSIGNMENT")));
+                status(8, "VOLUNTEER_NOT_FOUND")));
         when(requestPriorityRepository.findAll()).thenReturn(List.of(
                 priority(0, "LOW"), priority(1, "MEDIUM"), priority(2, "HIGH"), priority(3, "CRITICAL")));
         when(requestTypeRepository.findAll()).thenReturn(List.of(
@@ -111,12 +111,11 @@ class EnumServiceImplTest {
 
         EnumsResponse response = enumService.getAllEnums();
 
-        assertEquals(10, response.getRequestStatus().size());
+        assertEquals(9, response.getRequestStatus().size());
         assertEquals("CREATED", response.getRequestStatus().get(0));
         assertEquals("MATCHING_VOLUNTEER", response.getRequestStatus().get(1));
         assertEquals("DELETED", response.getRequestStatus().get(5));
         assertEquals("VOLUNTEER_NOT_FOUND", response.getRequestStatus().get(8));
-        assertEquals("VOLUNTEER_REASSIGNMENT", response.getRequestStatus().get(9));
 
         assertEquals(Map.of(0, "LOW", 1, "MEDIUM", 2, "HIGH", 3, "CRITICAL"), response.getRequestPriority());
         assertEquals(Map.of(0, "IN_PERSON", 1, "REMOTE"), response.getRequestType());

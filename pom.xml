@@ -254,6 +254,8 @@
                         <testInclude>**/RequestHandlerTest.java</testInclude>
                         <testInclude>**/EnumServiceImplTest.java</testInclude>
                         <testInclude>**/CreateRequestAttachmentsTest.java</testInclude>
+                        <testInclude>**/SentimentServiceImplTest.java</testInclude>
+                        <testInclude>**/SentimentAnalysisIntegrationTest.java</testInclude>
                         <testInclude>**/EnumControllerTest.java</testInclude>
                     </testIncludes>
                 </configuration>

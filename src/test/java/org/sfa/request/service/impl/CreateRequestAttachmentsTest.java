@@ -21,9 +21,11 @@ import org.sfa.request.repository.RequestRepository;
 import org.sfa.request.repository.RequestStatusRepository;
 import org.sfa.request.repository.RequestTypeRepository;
 import org.sfa.request.repository.UserRepository;
+import org.sfa.request.repository.FraudRequestRepository;
 import org.sfa.request.repository.VolunteerAssignedRepository;
 import org.sfa.request.service.api.GeoSpatialService;
 import org.sfa.request.service.api.NotificationLambdaService;
+import org.sfa.request.service.api.SentimentService;
 import org.sfa.request.service.api.StepFunctionService;
 import org.sfa.request.service.api.UserLambdaService;
 import org.springframework.context.MessageSource;
@@ -74,6 +76,8 @@ class CreateRequestAttachmentsTest {
     @Mock private NotificationLambdaService notificationLambdaService;
     @Mock private StepFunctionService stepFunctionService;
     @Mock private VolunteerAssignedRepository volunteerAssignedRepository;
+    @Mock private FraudRequestRepository fraudRequestRepository;
+    @Mock private SentimentService sentimentService;
     @Mock private S3Client s3Client;
 
     @InjectMocks

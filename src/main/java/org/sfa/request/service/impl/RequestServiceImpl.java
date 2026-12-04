@@ -38,6 +38,8 @@ import org.sfa.request.dto.UpdateVolunteerLocationResponse;
 import org.sfa.request.service.api.GeoSpatialService;
 import org.sfa.request.service.api.NotificationLambdaService;
 import org.sfa.request.service.api.StepFunctionService;
+import org.sfa.request.service.api.SentimentService;
+import org.sfa.request.dto.SentimentResultDTO;
 
 
 import java.io.File;
@@ -124,6 +126,8 @@ public class RequestServiceImpl implements RequestService {
     private final NotificationLambdaService notificationLambdaService;
     private final StepFunctionService stepFunctionService;
     private final VolunteerAssignedRepository volunteerAssignedRepository;
+    private final FraudRequestRepository fraudRequestRepository;
+    private final SentimentService sentimentService;
 
     private final S3Client s3Client;
     @Value("${saayam.s3.buckets.usPrivate}")
@@ -192,6 +196,17 @@ public class RequestServiceImpl implements RequestService {
                     creatorId,
                     beneficiaryId
             );
+        }
+
+        // Sentiment analysis gate. A flagged request is written to fraud_requests by
+        // sentimentAnalysisIntegration and never reaches the normal flow below, so no
+        // row lands in `requests`, no attachment is uploaded and no matching starts.
+        Optional<SaayamResponse<Request>> flagged = sentimentAnalysisIntegration(
+                creatorId, beneficiaryId, requestDTO, requestPriority, requestType,
+                helpCategory, requestFor, requestStatus, isLeadVolunteer, locale);
+
+        if (flagged.isPresent()) {
+            return flagged.get();
         }
 
         String userTimezone =
@@ -619,6 +634,81 @@ public class RequestServiceImpl implements RequestService {
                 .orElseThrow(() -> new NotFoundException(
                         messageSource.getMessage("error.requestNotFound", new Object[]{requestId, creatorId}, locale)
                 ));
+    }
+
+    /**
+     * Runs a new request through sentiment analysis and, if it is flagged, stores it in
+     * fraud_requests instead of requests.
+     *
+     * Returns an empty Optional for a good request, which tells createRequest to carry
+     * on with the normal flow. Returns a populated response for a flagged request,
+     * which createRequest returns straight to the caller - so nothing is written to
+     * `requests`, no attachments are uploaded, and volunteer matching never starts.
+     *
+     * Workflow reference: Create Help Request - Based on Sentiment Analysis (wiki).
+     * Scores 1, 2 and 3 all go to the one bad-request table; ref_code records which.
+     * The attempt-based escalation for score 1 and the emergency alerting for scores
+     * 2 and 3 are later work and are deliberately not done here.
+     */
+    private Optional<SaayamResponse<Request>> sentimentAnalysisIntegration(
+            String creatorId,
+            String beneficiaryId,
+            RequestDTO requestDTO,
+            RequestPriority requestPriority,
+            RequestType requestType,
+            HelpCategory helpCategory,
+            RequestFor requestFor,
+            RequestStatus requestStatus,
+            RequestIsLeadVolunteer isLeadVolunteer,
+            Locale locale) {
+
+        SentimentResultDTO sentiment = sentimentService.analyse(
+                requestDTO.getRequestSubject(),
+                requestDTO.getRequestDescription());
+
+        if (sentiment.isGoodRequest()) {
+            logger.info("Sentiment analysis passed for creator {} - continuing normally",
+                    creatorId);
+            return Optional.empty();
+        }
+
+        ZonedDateTime now = ZonedDateTime.now();
+
+        FraudRequest fraudRequest = FraudRequest.builder()
+                .requestUserId(creatorId)
+                .beneficiaryId(beneficiaryId)
+                .requestStatus(requestStatus)
+                .requestPriority(requestPriority)
+                .requestType(requestType)
+                .helpCategory(helpCategory)
+                .requestFor(requestFor)
+                .isLeadVolunteer(isLeadVolunteer)
+                .requestLocation(createPoint(requestDTO.getLatitude(), requestDTO.getLongitude()))
+                .requestSubject(requestDTO.getRequestSubject())
+                .requestDescription(requestDTO.getRequestDescription())
+                .audioRequestDescription(requestDTO.getAudioRequestDescription())
+                .isCalamity(requestDTO.getIsCalamity())
+                .requestDocumentLink(requestDTO.getRequestDocumentLink())
+                .refCode(sentiment.getCode())
+                .submittedAt(now)
+                .servicedAt(requestDTO.getServicedAt())
+                .lastUpdatedAt(now)
+                .isEmergencyAlerted(false)
+                .build();
+
+        FraudRequest saved = fraudRequestRepository.save(fraudRequest);
+
+        logger.warn("Request from creator {} flagged with sentiment code {} and stored "
+                        + "as {} - volunteer matching skipped",
+                creatorId, sentiment.getCode(), saved.getRequestId());
+
+        String message = messageSource.getMessage(
+                "success.requestFlagged",
+                new Object[]{saved.getRequestId(), sentiment.getCode()},
+                locale);
+
+        return Optional.of(
+                SaayamResponse.success(SaayamStatusCode.REQUEST_CREATED, message, null));
     }
 
     private Request buildRequest(

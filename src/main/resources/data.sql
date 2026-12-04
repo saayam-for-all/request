@@ -1358,3 +1358,14 @@ WHERE NOT EXISTS (
       AND r.field_id = v.field_id
       AND r.item_id IS NOT DISTINCT FROM v.item_id
 );
+
+-- ==========================================================
+-- Sentiment classifications (issue #105). ref_code on fraud_requests points here.
+-- ==========================================================
+INSERT INTO sentiment_codes (code, code_label, code_desc, last_updated_at)
+VALUES
+    (0, 'Good Request',           'Request is clean, no harmful or negative content detected.', now()),
+    (1, 'Foul Language',          'Request contains offensive or foul language.', now()),
+    (2, 'Depressive or Suicidal', 'Request contains depressive or suicidal language.', now()),
+    (3, 'Threatening',            'Request contains threatening language or references to weapons.', now())
+ON CONFLICT (code) DO NOTHING;

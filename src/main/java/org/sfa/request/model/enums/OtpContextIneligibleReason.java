@@ -13,5 +13,10 @@ public enum OtpContextIneligibleReason {
     /** The request has no LEAD row in volunteers_assigned. */
     NO_LEAD_VOLUNTEER,
     /** The request has more than one LEAD row in volunteers_assigned. */
-    MULTIPLE_LEAD_VOLUNTEERS
+    MULTIPLE_LEAD_VOLUNTEERS,
+    /**
+     * The requester is also the lead volunteer (self-lead). There is no second person
+     * to verify, so OTP verification is skipped.
+     */
+    SELF_LEAD
 }

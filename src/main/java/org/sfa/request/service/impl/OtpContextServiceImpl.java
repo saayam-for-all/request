@@ -68,13 +68,19 @@ public class OtpContextServiceImpl implements OtpContextService {
             return ineligible(requestId, OtpContextIneligibleReason.MULTIPLE_LEAD_VOLUNTEERS, status, request.getRequesterId());
         }
 
+        String leadVolunteerId = leads.get(0).getVolunteerId();
+        if (leadVolunteerId != null && leadVolunteerId.equals(request.getRequesterId())) {
+            // Self-lead: both codes would go to the same person, who could verify alone.
+            return ineligible(requestId, OtpContextIneligibleReason.SELF_LEAD, status, request.getRequesterId());
+        }
+
         log.info("Request {} is eligible for OTP verification", requestId);
         return OtpContextDTO.builder()
                 .requestId(requestId)
                 .eligible(true)
                 .status(status)
                 .requesterId(request.getRequesterId())
-                .leadVolunteerId(leads.get(0).getVolunteerId())
+                .leadVolunteerId(leadVolunteerId)
                 .build();
     }
 

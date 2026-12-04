@@ -18,6 +18,10 @@
 -- consider column encryption).
 --
 -- Mapped by org.sfa.request.model.entity.OtpVerification.
+--
+-- TO CONFIRM: the existing Java entity maps the request table as `request`, but
+-- PR #100 reports the live table is named `requests`. Adjust the foreign key
+-- below to whichever name is live.
 -- ============================================================================
 
 CREATE TABLE virginia_dev_saayam_rdbms.otp_verification (
@@ -37,6 +41,7 @@ CREATE TABLE virginia_dev_saayam_rdbms.otp_verification (
     task_token                          TEXT         NOT NULL,
     created_at                          TIMESTAMP    NOT NULL,
     last_update_date                    TIMESTAMP    NOT NULL,
+    version                             BIGINT       NOT NULL DEFAULT 0,  -- optimistic lock (JPA @Version)
 
     CONSTRAINT fk_otp_verification_request
         FOREIGN KEY (request_id) REFERENCES virginia_dev_saayam_rdbms.request (req_id)

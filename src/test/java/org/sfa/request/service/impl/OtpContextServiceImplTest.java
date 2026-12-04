@@ -133,6 +133,19 @@ class OtpContextServiceImplTest {
         assertNull(context.getLeadVolunteerId());
     }
 
+    @Test
+    void selfLeadRequestIsIneligible() {
+        givenRequestWithStatus("IN_PROGRESS");
+        givenAssignments(lead(REQUESTER_ID));
+
+        OtpContextDTO context = service.loadContext(REQUEST_ID);
+
+        assertFalse(context.isEligible());
+        assertEquals(OtpContextIneligibleReason.SELF_LEAD, context.getReason());
+        assertEquals(REQUESTER_ID, context.getRequesterId());
+        assertNull(context.getLeadVolunteerId());
+    }
+
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {"   "})

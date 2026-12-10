@@ -167,7 +167,10 @@ public class RequestServiceImpl implements RequestService {
         RequestType requestType = getRequestType(requestDTO.getRequestType().getRequestTypeId(), locale);
         HelpCategory helpCategory = getHelpCategory(requestDTO.getHelpCategory().getCatId(), locale);
         RequestFor requestFor = getRequestFor(requestDTO.getRequestFor().getRequestForId(), locale);
-        RequestStatus requestStatus = getRequestStatus(RequestStatusEnum.CREATED.getId(), locale);
+        // A new request goes straight to MATCHING_VOLUNTEER: volunteer matching begins
+        // as soon as it is created, so CREATED was never a state anyone observed.
+        RequestStatus requestStatus =
+                getRequestStatus(RequestStatusEnum.MATCHING_VOLUNTEER.getId(), locale);
         RequestIsLeadVolunteer isLeadVolunteer = getIsLeadVolunteer(requestDTO.getIsLeadVolunteer(), locale);
 
         String creatorId = requesterId;
@@ -674,10 +677,16 @@ public class RequestServiceImpl implements RequestService {
 
         ZonedDateTime now = ZonedDateTime.now();
 
+        // Deliberately CREATED, not the MATCHING_VOLUNTEER status the caller resolved:
+        // a flagged request is never routed to a volunteer, so saying it is matching
+        // one would be untrue.
+        RequestStatus flaggedStatus =
+                getRequestStatus(RequestStatusEnum.CREATED.getId(), locale);
+
         FraudRequest fraudRequest = FraudRequest.builder()
                 .requestUserId(creatorId)
                 .beneficiaryId(beneficiaryId)
-                .requestStatus(requestStatus)
+                .requestStatus(flaggedStatus)
                 .requestPriority(requestPriority)
                 .requestType(requestType)
                 .helpCategory(helpCategory)

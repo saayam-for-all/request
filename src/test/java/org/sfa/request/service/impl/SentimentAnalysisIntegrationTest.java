@@ -89,6 +89,8 @@ class SentimentAnalysisIntegrationTest {
         requestFor.setRequestForId(0);     // SELF, so no guest details are needed
         RequestStatus created = new RequestStatus();
         created.setRequestStatusId(RequestStatusEnum.CREATED.getId());
+        RequestStatus matching = new RequestStatus();
+        matching.setRequestStatusId(RequestStatusEnum.MATCHING_VOLUNTEER.getId());
         RequestIsLeadVolunteer isLead = new RequestIsLeadVolunteer();
         isLead.setReqIsleadId(0);
         HelpCategory category = new HelpCategory();
@@ -99,6 +101,8 @@ class SentimentAnalysisIntegrationTest {
         when(requestForRepository.findById(0)).thenReturn(Optional.of(requestFor));
         when(requestStatusRepository.findById(RequestStatusEnum.CREATED.getId()))
                 .thenReturn(Optional.of(created));
+        when(requestStatusRepository.findById(RequestStatusEnum.MATCHING_VOLUNTEER.getId()))
+                .thenReturn(Optional.of(matching));
         when(requestIsLeadVolunteerRepository.findById(0)).thenReturn(Optional.of(isLead));
         when(helpCategoryRepository.findById("1.1")).thenReturn(Optional.of(category));
 
@@ -198,6 +202,10 @@ class SentimentAnalysisIntegrationTest {
         verifyNoInteractions(notificationLambdaService);
     }
 
+    /**
+     * A good request is created directly as MATCHING_VOLUNTEER, but a flagged one is
+     * never routed to a volunteer, so it stays CREATED.
+     */
     @Test
     void flaggedRequestIsMarkedCreatedAndNotYetEmergencyAlerted() {
         sentimentReturns(3, false, false, false, true);

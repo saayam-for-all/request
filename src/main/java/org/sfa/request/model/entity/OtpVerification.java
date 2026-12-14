@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -85,4 +86,13 @@ public class OtpVerification {
 
     @Column(name = "last_update_date", nullable = false, columnDefinition = "TIMESTAMP")
     private ZonedDateTime lastUpdateDate;
+
+    /**
+     * Optimistic-lock version. Both parties can submit at the same moment; without this,
+     * one party's update could silently overwrite the other's. A conflicting write fails
+     * and the verification service retries it against the fresh row.
+     */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 }

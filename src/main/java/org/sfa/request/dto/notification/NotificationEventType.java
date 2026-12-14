@@ -12,5 +12,10 @@ public enum NotificationEventType {
      * and email only; never queued on SQS or stored as an in-app notification, so the
      * code does not persist anywhere outside the recipient's message.
      */
-    OTP_ISSUED
+    OTP_ISSUED,
+    /**
+     * Both parties confirmed each other's codes and work on the request has started
+     * (Part 3, step S6, issue #95). Sent by SMS and email.
+     */
+    WORK_STARTED
 }

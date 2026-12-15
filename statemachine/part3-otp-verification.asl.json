@@ -1,0 +1,424 @@
+{
+  "Comment": "Part 3 of issue #95. Input: {requestId, partyRecipients, adminRecipients}. partyRecipients and adminRecipients are {userId, channel, targetAddress} lists for SendWorkflowNotification (S8 and S11). S6 looks up contacts itself. Output: {outcome, requestId, failedVolunteerId?}. Outcomes: NOT_ELIGIBLE, SUPERSEDED, VERIFIED, REASSIGN, CANCELLED, BLOCKED. S3 timeout is 86400 seconds so it matches saayam.otp.validity-minutes (1440). The admin wait has no timeout until the team sets one. Function names are the Lambda names in this account.",
+  "StartAt": "LoadOtpContext",
+  "States": {
+    "LoadOtpContext": {
+      "Type": "Task",
+      "Comment": "S0. Ineligible is a normal result, not an error. The whole Payload is kept because the Lambda runtime omits null fields (reason when eligible, ids when not), and selecting a missing field fails the state.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "LoadOtpContext",
+        "Payload": {
+          "requestId.$": "$.requestId"
+        }
+      },
+      "ResultSelector": {
+        "requestId.$": "$.Payload.requestId",
+        "eligible.$": "$.Payload.eligible",
+        "details.$": "$.Payload"
+      },
+      "ResultPath": "$.context",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "ContextEligible"
+    },
+    "ContextEligible": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.context.eligible",
+          "BooleanEquals": true,
+          "Next": "GenerateAndSendOtp"
+        }
+      ],
+      "Default": "EndNotEligible"
+    },
+    "EndNotEligible": {
+      "Type": "Pass",
+      "Parameters": {
+        "outcome": "NOT_ELIGIBLE",
+        "requestId.$": "$.requestId",
+        "reason.$": "$.context.details.reason"
+      },
+      "End": true
+    },
+    "GenerateAndSendOtp": {
+      "Type": "Task",
+      "Comment": "S1-S3. The Lambda returns immediately; this state stays paused until VerifyOtp or a superseded execution calls SendTaskSuccess. Timeout matches the code validity placeholder.",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "GenerateAndSendOtp",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "requesterId.$": "$.context.details.requesterId",
+          "leadVolunteerId.$": "$.context.details.leadVolunteerId",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "TimeoutSeconds": 86400,
+      "ResultPath": "$.verification",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.timeout",
+          "Next": "MarkReassignment"
+        }
+      ],
+      "Next": "VerificationOutcome"
+    },
+    "VerificationOutcome": {
+      "Type": "Choice",
+      "Comment": "S4. SUPERSEDED ends without a status change so a replaced lead does not fall into reassignment.",
+      "Choices": [
+        {
+          "Variable": "$.verification.result",
+          "StringEquals": "VERIFIED",
+          "Next": "SendWorkStarted"
+        },
+        {
+          "Variable": "$.verification.result",
+          "StringEquals": "EXHAUSTED",
+          "Next": "MarkReassignment"
+        },
+        {
+          "Variable": "$.verification.result",
+          "StringEquals": "SUPERSEDED",
+          "Next": "EndSuperseded"
+        }
+      ],
+      "Default": "UnexpectedVerificationResult"
+    },
+    "UnexpectedVerificationResult": {
+      "Type": "Fail",
+      "Error": "UnexpectedVerificationResult",
+      "Cause": "The OTP wait resumed with a result other than VERIFIED, EXHAUSTED, or SUPERSEDED."
+    },
+    "EndSuperseded": {
+      "Type": "Pass",
+      "Parameters": {
+        "outcome": "SUPERSEDED",
+        "requestId.$": "$.requestId"
+      },
+      "End": true
+    },
+    "SendWorkStarted": {
+      "Type": "Task",
+      "Comment": "S6. Status stays IN_PROGRESS. VerifyOtp already recorded VERIFIED on the OTP row. The notification is best effort: if every send still fails after retries, the request is verified anyway.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "SendWorkStartedNotification",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "requesterId.$": "$.context.details.requesterId",
+          "leadVolunteerId.$": "$.context.details.leadVolunteerId"
+        }
+      },
+      "ResultPath": "$.workStarted",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "org.sfa.request.exception.types.WorkStartedNotificationFailedException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["org.sfa.request.exception.types.WorkStartedNotificationFailedException"],
+          "ResultPath": "$.workStartedError",
+          "Next": "EndVerified"
+        }
+      ],
+      "Next": "EndVerified"
+    },
+    "EndVerified": {
+      "Type": "Pass",
+      "Parameters": {
+        "outcome": "VERIFIED",
+        "requestId.$": "$.requestId"
+      },
+      "End": true
+    },
+    "MarkReassignment": {
+      "Type": "Task",
+      "Comment": "S7. Expected current status is IN_PROGRESS.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "UpdateRequestStatus",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "targetStatus": "VOLUNTEER_REASSIGNMENT",
+          "expectedCurrentStatus": "IN_PROGRESS"
+        }
+      },
+      "ResultSelector": {
+        "updated.$": "$.Payload.updated",
+        "currentStatus.$": "$.Payload.currentStatus"
+      },
+      "ResultPath": "$.statusUpdate",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "ReassignmentWritten"
+    },
+    "ReassignmentWritten": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.statusUpdate.updated",
+          "BooleanEquals": true,
+          "Next": "NotifyAdmin"
+        }
+      ],
+      "Default": "EndBlocked"
+    },
+    "NotifyAdmin": {
+      "Type": "Task",
+      "Comment": "S8. Pauses until SubmitReassignmentDecision calls SendTaskSuccess. No TimeoutSeconds: the team has not chosen one. A timeout must not silently cancel or reassign.",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "SendWorkflowNotification",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "eventType": "REASSIGNMENT_REQUESTED",
+          "recipients.$": "$.adminRecipients",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "ResultPath": "$.decisionWait",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "AdminApproved"
+    },
+    "AdminApproved": {
+      "Type": "Choice",
+      "Comment": "S9. SubmitReassignmentDecision resumes this state with {decision: {approved: true/false}}.",
+      "Choices": [
+        {
+          "Variable": "$.decisionWait.decision.approved",
+          "BooleanEquals": true,
+          "Next": "ReleaseVolunteer"
+        }
+      ],
+      "Default": "MarkCancelled"
+    },
+    "ReleaseVolunteer": {
+      "Type": "Task",
+      "Comment": "S10, first half. Does not change the request status.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "ReleaseVolunteerAssignment",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "volunteerId.$": "$.context.details.leadVolunteerId"
+        }
+      },
+      "ResultPath": "$.release",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "MarkMatchingVolunteer"
+    },
+    "MarkMatchingVolunteer": {
+      "Type": "Task",
+      "Comment": "S10, second half. Part 2 starts again only after this child returns REASSIGN.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "UpdateRequestStatus",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "targetStatus": "MATCHING_VOLUNTEER",
+          "expectedCurrentStatus": "VOLUNTEER_REASSIGNMENT"
+        }
+      },
+      "ResultSelector": {
+        "updated.$": "$.Payload.updated",
+        "currentStatus.$": "$.Payload.currentStatus"
+      },
+      "ResultPath": "$.statusUpdate",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "MatchingVolunteerWritten"
+    },
+    "MatchingVolunteerWritten": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.statusUpdate.updated",
+          "BooleanEquals": true,
+          "Next": "EndReassign"
+        }
+      ],
+      "Default": "EndBlocked"
+    },
+    "EndReassign": {
+      "Type": "Pass",
+      "Parameters": {
+        "outcome": "REASSIGN",
+        "requestId.$": "$.requestId",
+        "failedVolunteerId.$": "$.context.details.leadVolunteerId"
+      },
+      "End": true
+    },
+    "MarkCancelled": {
+      "Type": "Task",
+      "Comment": "S11, first half.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "UpdateRequestStatus",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "targetStatus": "CANCELLED",
+          "expectedCurrentStatus": "VOLUNTEER_REASSIGNMENT"
+        }
+      },
+      "ResultSelector": {
+        "updated.$": "$.Payload.updated",
+        "currentStatus.$": "$.Payload.currentStatus"
+      },
+      "ResultPath": "$.statusUpdate",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "CancelledWritten"
+    },
+    "CancelledWritten": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.statusUpdate.updated",
+          "BooleanEquals": true,
+          "Next": "SendCancelled"
+        }
+      ],
+      "Default": "EndBlocked"
+    },
+    "SendCancelled": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "SendWorkflowNotification",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "eventType": "REQUEST_CANCELLED",
+          "recipients.$": "$.partyRecipients"
+        }
+      },
+      "ResultPath": "$.cancelledNotice",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "EndCancelled"
+    },
+    "EndCancelled": {
+      "Type": "Pass",
+      "Parameters": {
+        "outcome": "CANCELLED",
+        "requestId.$": "$.requestId"
+      },
+      "End": true
+    },
+    "EndBlocked": {
+      "Type": "Pass",
+      "Comment": "The status lambda refused the write because the request was no longer in the expected status.",
+      "Parameters": {
+        "outcome": "BLOCKED",
+        "requestId.$": "$.requestId",
+        "currentStatus.$": "$.statusUpdate.currentStatus"
+      },
+      "End": true
+    }
+  }
+}

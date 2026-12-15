@@ -30,6 +30,9 @@ public class SendWorkflowNotificationHandler implements RequestHandler<Map<Strin
 
     @Override
     public Map<String, Object> handleRequest(Map<String, Object> input, Context context) {
+        if (input == null) {
+            throw new IllegalArgumentException("Input is required");
+        }
         List<NotificationRecipient> recipients = ObjectMapperConfig.getObjectMapper().convertValue(
                 input.get("recipients"), new TypeReference<List<NotificationRecipient>>() {});
         sendWorkflowNotificationService.send(

@@ -2,11 +2,11 @@ package org.sfa.request.model.enums;
 
 import lombok.Getter;
 
+/** Ids match the request_types table: 0 = IN_PERSON, 1 = REMOTE. */
 @Getter
 public enum RequestTypeEnum {
-    UNSPECIFIED(0),
-    IN_PERSON(1),
-    REMOTE(2);
+    IN_PERSON(0),
+    REMOTE(1);
 
     private final int id;
 

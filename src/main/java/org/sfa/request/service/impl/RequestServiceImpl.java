@@ -17,7 +17,6 @@ import org.sfa.request.exception.types.NotFoundException;
 import org.sfa.request.model.entity.*;
 import org.sfa.request.model.enums.RequestStatusEnum;
 import org.sfa.request.repository.*;
-import org.sfa.request.model.enums.RequestTypeEnum;
 import org.sfa.request.response.SaayamResponse;
 import lombok.RequiredArgsConstructor;
 import org.sfa.request.service.api.RequestService;
@@ -31,6 +30,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import org.sfa.request.dto.NearestVolunteerDto;
 import org.sfa.request.dto.StepFunctionInputDTO;
@@ -275,7 +276,7 @@ public class RequestServiceImpl implements RequestService {
                 });
             }
 
-            handleInPersonVolunteerMatching(savedRequest, requestDTO);
+            startMatchingAfterCommit(savedRequest.getRequestId());
             logger.info("Created request with ID: {}", savedRequest.getRequestId());
             String message = messageSource.getMessage("success.requestCreated", new Object[]{savedRequest.getRequestId()}, locale);
             return SaayamResponse.success(SaayamStatusCode.REQUEST_CREATED, message, savedRequest);
@@ -1753,108 +1754,32 @@ public SaayamResponse<String> processVolunteerAction(
         return uploadValidatedFiles(request, existing, validated);
     }
 
-        private void handleInPersonVolunteerMatching(Request savedRequest, RequestDTO requestDTO) {
-                Integer requestTypeId =
-                savedRequest.getRequestType() != null
-                    ? savedRequest.getRequestType().getRequestTypeId()
-                    : null;
-
-                if (requestTypeId == null
-                        || requestTypeId != RequestTypeEnum.IN_PERSON.getId()) {
-
-                        logger.info(
-                                "Skipping volunteer matching for requestId={}, requestTypeId={}",
-                                savedRequest.getRequestId(),
-                                requestTypeId
-                        );
-
-                        return;
-                }
-
-                Double latitude = requestDTO.getLatitude();
-Double longitude = requestDTO.getLongitude();
-
-if (latitude == null || longitude == null) {
-
-    logger.info(
-            "No coordinates available for requestId={}",
-            savedRequest.getRequestId()
-    );
-
-    return;
-}
-
-                try {
-                        RequestStatus pendingStatus =
-        requestStatusRepository.findById(
-                RequestStatusEnum.MATCHING_VOLUNTEER.getId()
-        ).orElseThrow(() ->
-                new IllegalStateException(
-                        "MATCHING_VOLUNTEER status not found"
-                )
-        );
-
-savedRequest.setRequestStatus(pendingStatus);
-savedRequest.setLastUpdatedAt(ZonedDateTime.now());
-
-requestRepository.save(savedRequest);
-
-logger.info(
-        "Request {} moved to MATCHING_VOLUNTEER",
-        savedRequest.getRequestId()
-);
-
-                        StepFunctionInputDTO input =
-                                StepFunctionInputDTO.builder()
-                                        .requestId(savedRequest.getRequestId())
-
-                                        .requesterId(savedRequest.getCreatorId())
-
-                                        .requestTypeId(requestTypeId)
-
-                                        .helpCategoryId(
-                                                savedRequest.getHelpCategory() != null
-                                                        ? savedRequest.getHelpCategory().getCatId()
-                                                        : null
-                                        )
-
-                                        .helpCategoryName(
-                                                savedRequest.getHelpCategory() != null
-                                                        ? savedRequest.getHelpCategory().getCatName()
-                                                        : null
-                                        )
-
-                                        .requestSubject(savedRequest.getRequestSubject())
-                                        .requestDescription(savedRequest.getRequestDescription())
-
-                                        .requestLocation(null)
-
-                                        .latitude(requestDTO.getLatitude())
-                                        .longitude(requestDTO.getLongitude())
-
-                                        .volunteerLimit(10)
-                                        .volunteerRadius(25.0)
-                                        .distanceUnit("km")
-                                        .build();
-
-                        String executionArn =
-                                stepFunctionService.startExecution(input);
-
-                        logger.info(
-                                "Volunteer matching workflow started for requestId={}, executionArn={}",
-                                savedRequest.getRequestId(),
-                                executionArn
-                        );
-
-                } catch (Exception ex) {
-
-                        logger.warn(
-                                "Volunteer matching workflow failed for requestId={}: {}",
-                                savedRequest.getRequestId(),
-                                ex.getMessage(),
-                                ex
-                        );
-                }
+    /**
+     * Starts the matching workflow for every request type. It waits for the commit because the
+     * workflow reads the request from the database. A failed start never fails the request.
+     */
+    private void startMatchingAfterCommit(String requestId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            startMatching(requestId);
+            return;
         }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                startMatching(requestId);
+            }
+        });
+    }
+
+    private void startMatching(String requestId) {
+        try {
+            String executionArn = stepFunctionService.startExecution(
+                    StepFunctionInputDTO.builder().requestId(requestId).build());
+            logger.info("Matching workflow for request {}: {}", requestId,
+                    executionArn != null ? executionArn : "not started (turned off)");
+        } catch (Exception ex) {
+            logger.error("Matching workflow could not be started for request {}", requestId, ex);
+        }
+    }
 
 }

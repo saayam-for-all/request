@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/** Input of the matching workflow. Its steps read everything else from the database. */
 @Data
 @Builder
 @NoArgsConstructor
@@ -12,21 +13,4 @@ import lombok.NoArgsConstructor;
 public class StepFunctionInputDTO {
 
     private String requestId;
-    private String requesterId;
-    private Integer requestTypeId;
-
-    private String helpCategoryId;
-    private String helpCategoryName;
-
-    private String requestSubject;
-    private String requestDescription;
-    private String requestLocation;
-
-    private Double latitude;
-    private Double longitude;
-
-    private Integer volunteerLimit;
-    private Double volunteerRadius;
-    private String distanceUnit;
-    
 }

@@ -1,0 +1,157 @@
+{
+  "Comment": "Volunteer matching (issue #94). Input: {\"requestId\": \"REQ-...\"}.",
+  "StartAt": "MatchVolunteers",
+  "States": {
+    "MatchVolunteers": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${MatchVolunteersFunctionArn}",
+        "Payload": {
+          "requestId.$": "$.requestId"
+        }
+      },
+      "ResultSelector": {
+        "value.$": "$.Payload"
+      },
+      "ResultPath": "$.match",
+      "TimeoutSeconds": 120,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "org.sfa.request.exception.types.ConflictException",
+            "org.sfa.request.exception.types.InvalidRequestException"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "org.sfa.request.exception.types.ConflictException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RequestStopped"
+        }
+      ],
+      "Next": "ChooseRoute"
+    },
+    "ChooseRoute": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.match.value.route",
+          "StringEquals": "SELF_LEAD",
+          "Next": "AssignSelfLead"
+        },
+        {
+          "Variable": "$.match.value.volunteers[0]",
+          "IsPresent": true,
+          "Next": "NotifyVolunteers"
+        }
+      ],
+      "Default": "NobodyFound"
+    },
+    "AssignSelfLead": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AssignSelfLeadFunctionArn}",
+        "Payload": {
+          "requestId.$": "$.requestId"
+        }
+      },
+      "ResultSelector": {
+        "value.$": "$.Payload"
+      },
+      "ResultPath": "$.step",
+      "TimeoutSeconds": 120,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "org.sfa.request.exception.types.ConflictException",
+            "org.sfa.request.exception.types.InvalidRequestException"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "org.sfa.request.exception.types.ConflictException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RequestStopped"
+        }
+      ],
+      "Next": "SelfLeadAssigned"
+    },
+    "NotifyVolunteers": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotifyVolunteersFunctionArn}",
+        "Payload": {
+          "requestId.$": "$.requestId",
+          "volunteers.$": "$.match.value.volunteers"
+        }
+      },
+      "ResultSelector": {
+        "value.$": "$.Payload"
+      },
+      "ResultPath": "$.notify",
+      "TimeoutSeconds": 120,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "MaxAttempts": 0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "org.sfa.request.exception.types.ConflictException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RequestStopped"
+        }
+      ],
+      "Next": "VolunteersAlerted",
+      "Comment": "No retry: until row 18 is done, a retry could alert people twice."
+    },
+    "SelfLeadAssigned": {
+      "Type": "Succeed",
+      "Comment": "Status change: request#88 row 3."
+    },
+    "VolunteersAlerted": {
+      "Type": "Succeed",
+      "Comment": "Accept, lead and timeout: request#88 rows 6 and 20."
+    },
+    "NobodyFound": {
+      "Type": "Succeed",
+      "Comment": "Status and steward alert: request#88 row 5."
+    },
+    "RequestStopped": {
+      "Type": "Succeed",
+      "Comment": "Cancelled, deleted, or already handled."
+    }
+  }
+}

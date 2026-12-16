@@ -257,6 +257,16 @@
                         <testInclude>**/SentimentServiceImplTest.java</testInclude>
                         <testInclude>**/SentimentAnalysisIntegrationTest.java</testInclude>
                         <testInclude>**/EnumControllerTest.java</testInclude>
+                        <testInclude>**/VolunteerMatchRoutingTest.java</testInclude>
+                        <testInclude>**/CalamityAndSelfLeadMatchingTest.java</testInclude>
+                        <testInclude>**/MatchingRouterTest.java</testInclude>
+                        <testInclude>**/MatchingWorkflowServiceImplTest.java</testInclude>
+                        <testInclude>**/MatchingStepHandlersTest.java</testInclude>
+                        <testInclude>**/VolunteerAlertServiceImplTest.java</testInclude>
+                        <testInclude>**/InAppNotificationServiceImplTest.java</testInclude>
+                        <testInclude>**/MatchingWorkflowDefinitionTest.java</testInclude>
+                        <testInclude>**/WorkflowRunner.java</testInclude>
+                        <testInclude>**/MatchingWorkflowStartTest.java</testInclude>
                     </testIncludes>
                 </configuration>
             </plugin>

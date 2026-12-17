@@ -257,6 +257,7 @@
                         <testInclude>**/SentimentServiceImplTest.java</testInclude>
                         <testInclude>**/SentimentAnalysisIntegrationTest.java</testInclude>
                         <testInclude>**/EnumControllerTest.java</testInclude>
+                        <testInclude>**/VolunteerActionServiceTest.java</testInclude>
                     </testIncludes>
                 </configuration>
             </plugin>

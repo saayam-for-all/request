@@ -166,6 +166,12 @@
             <version>2.25.66</version>
         </dependency>
 
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>ses</artifactId>
+            <version>2.25.66</version>
+        </dependency>
+
     </dependencies>
 
     <build>
@@ -264,6 +270,7 @@
                         <testInclude>**/MatchingStepHandlersTest.java</testInclude>
                         <testInclude>**/VolunteerAlertServiceImplTest.java</testInclude>
                         <testInclude>**/InAppNotificationServiceImplTest.java</testInclude>
+                        <testInclude>**/EmailNotificationServiceImplTest.java</testInclude>
                         <testInclude>**/MatchingWorkflowDefinitionTest.java</testInclude>
                         <testInclude>**/WorkflowRunner.java</testInclude>
                         <testInclude>**/MatchingWorkflowStartTest.java</testInclude>

@@ -3,6 +3,8 @@ package org.sfa.request.requesthandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.sfa.request.dto.MatchVolunteersResultDTO;
+import org.sfa.request.exception.types.AlertsNotSavedException;
+import org.sfa.request.exception.types.ConflictException;
 import org.sfa.request.exception.types.InvalidRequestException;
 import org.sfa.request.exception.types.NotFoundException;
 import org.sfa.request.model.enums.MatchingRoute;
@@ -85,8 +87,19 @@ class MatchingStepHandlersTest {
         VolunteerEmailService emails = mock(VolunteerEmailService.class);
         when(alerts.saveAlerts("REQ-1", List.of("VOL-1"))).thenThrow(new IllegalStateException("db down"));
 
-        assertThrows(IllegalStateException.class, () -> new NotifyVolunteersHandler(alerts, emails).handleRequest(
-                Map.of("requestId", "REQ-1", "volunteers", List.of(Map.of("user_id", "VOL-1"))), null));
+        AlertsNotSavedException e = assertThrows(AlertsNotSavedException.class, () -> new NotifyVolunteersHandler(alerts, emails)
+                .handleRequest(Map.of("requestId", "REQ-1", "volunteers", List.of(Map.of("user_id", "VOL-1"))), null));
+        assertEquals("db down", e.getCause().getMessage());
         verifyNoInteractions(emails);
+    }
+
+    /** A request that stopped waiting is not a failure to retry: the workflow catches it and stops. */
+    @Test
+    void aStoppedRequestIsPassedOnAsItIs() {
+        VolunteerAlertService alerts = mock(VolunteerAlertService.class);
+        when(alerts.saveAlerts("REQ-1", List.of("VOL-1"))).thenThrow(new ConflictException("cancelled"));
+
+        assertThrows(ConflictException.class, () -> new NotifyVolunteersHandler(alerts, mock(VolunteerEmailService.class))
+                .handleRequest(Map.of("requestId", "REQ-1", "volunteers", List.of(Map.of("user_id", "VOL-1"))), null));
     }
 }

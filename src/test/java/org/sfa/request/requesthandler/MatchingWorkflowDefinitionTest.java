@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -88,6 +89,22 @@ class MatchingWorkflowDefinitionTest {
         when(matching.matchVolunteers("REQ-1")).thenThrow(new IllegalStateException("database down"));
 
         assertThrows(IllegalStateException.class, () -> workflow.run("REQ-1"));
+    }
+
+    /** NotifyVolunteers retries only when nothing was saved; the other steps never retry a stopped or unknown request. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void retriesAreOnlyWhereTheyAreSafe() {
+        var notify = (List<Map<String, Object>>) ((Map<String, Object>) workflow.states.get("NotifyVolunteers")).get("Retry");
+        assertEquals(List.of("org.sfa.request.exception.types.AlertsNotSavedException"), notify.get(0).get("ErrorEquals"));
+        assertEquals(2, notify.get(0).get("MaxAttempts"));
+        assertEquals(List.of("States.ALL"), notify.get(1).get("ErrorEquals"));
+        assertEquals(0, notify.get(1).get("MaxAttempts"));
+        for (String step : List.of("MatchVolunteers", "AssignSelfLead")) {
+            var retry = (List<Map<String, Object>>) ((Map<String, Object>) workflow.states.get(step)).get("Retry");
+            assertEquals(0, retry.get(0).get("MaxAttempts"));
+            assertTrue(((List<String>) retry.get(0).get("ErrorEquals")).contains("org.sfa.request.exception.types.NotFoundException"), step);
+        }
     }
 
     @Test

@@ -20,7 +20,8 @@
         {
           "ErrorEquals": [
             "org.sfa.request.exception.types.ConflictException",
-            "org.sfa.request.exception.types.InvalidRequestException"
+            "org.sfa.request.exception.types.InvalidRequestException",
+            "org.sfa.request.exception.types.NotFoundException"
           ],
           "MaxAttempts": 0
         },
@@ -115,7 +116,8 @@
         {
           "ErrorEquals": [
             "org.sfa.request.exception.types.ConflictException",
-            "org.sfa.request.exception.types.InvalidRequestException"
+            "org.sfa.request.exception.types.InvalidRequestException",
+            "org.sfa.request.exception.types.NotFoundException"
           ],
           "MaxAttempts": 0
         },
@@ -157,6 +159,14 @@
       "Retry": [
         {
           "ErrorEquals": [
+            "org.sfa.request.exception.types.AlertsNotSavedException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2,
+          "MaxAttempts": 2
+        },
+        {
+          "ErrorEquals": [
             "States.ALL"
           ],
           "MaxAttempts": 0
@@ -172,7 +182,7 @@
         }
       ],
       "Next": "VolunteersAlerted",
-      "Comment": "No retry: until row 18 is done, a retry could alert people twice."
+      "Comment": "Retried only when no alert was saved (AlertsNotSavedException), so a retry cannot alert anyone twice. Other errors are not retried until request#88 row 18 is done."
     },
     "SelfLeadAssigned": {
       "Type": "Succeed",

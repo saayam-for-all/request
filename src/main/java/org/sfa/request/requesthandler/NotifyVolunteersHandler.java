@@ -3,6 +3,8 @@ package org.sfa.request.requesthandler;
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
 import org.sfa.request.config.SpringContext;
+import org.sfa.request.exception.types.AlertsNotSavedException;
+import org.sfa.request.exception.types.ConflictException;
 import org.sfa.request.service.api.VolunteerAlertService;
 import org.sfa.request.service.api.VolunteerEmailService;
 
@@ -39,7 +41,15 @@ public class NotifyVolunteersHandler implements RequestHandler<Map<String, Objec
         String requestId = StepInput.requestId(input);
         List<String> volunteerIds = StepInput.volunteerIds(input);
         // 1. Website alerts, all or nothing. Saved for good once this returns.
-        int alerted = alerts.saveAlerts(requestId, volunteerIds);
+        int alerted;
+        try {
+            alerted = alerts.saveAlerts(requestId, volunteerIds);
+        } catch (ConflictException e) {
+            throw e;  // the request stopped waiting: the workflow ends at RequestStopped
+        } catch (RuntimeException e) {
+            // Nothing was saved, so the workflow may safely retry (see the ASL file).
+            throw new AlertsNotSavedException("No alerts were saved for request " + requestId, e);
+        }
         // 2. Emails, only after that, because an email cannot be taken back. Never throws.
         int emailed = emails.sendEmails(requestId, volunteerIds);
         return Map.of("requestId", requestId, "alerted", alerted, "emailed", emailed);

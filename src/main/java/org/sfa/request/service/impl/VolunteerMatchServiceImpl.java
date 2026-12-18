@@ -22,7 +22,8 @@ import java.util.List;
  *
  * <ul>
  *   <li><b>IN_PERSON</b> — someone has to physically show up, so proximity decides.
- *       The location search is not connected yet (request#88 row 9).</li>
+ *       Volunteers are drawn from {@code volunteer_locations} within a configurable
+ *       radius of the help location, nearest first.</li>
  *   <li><b>REMOTE</b> — location is irrelevant, so capability decides. Volunteers are
  *       drawn from {@code user_skills} matching the request's help category.</li>
  *   <li><b>Type missing</b> — falls back to skill matching. Skills are the
@@ -95,36 +96,47 @@ public class VolunteerMatchServiceImpl implements VolunteerMatchService {
     }
 
     /**
-     * In-person calamity: volunteers in the ring between the exclusion and outer radii, at most
-     * {@code inPersonMaxVolunteers}.
+     * In-person calamity: volunteers in the ring between the exclusion and outer radii,
+     * centred on the help location, or on the requester's saved
+     * location when the request has none. An empty result is not widened. The workflow
+     * then sets VOLUNTEER_NOT_FOUND.
      *
-     * <p>CONNECT HERE: the AWS Location Service search built by Pradnya (request#88 row 9).
-     * Return its volunteers, nearest first. Until then this matches nobody.
+     * <p><b>To be replaced:</b> swap this database search for Pradnya's AWS Location Service
+     * search (request#88 row 9). Keep the same ring, the same cap and nearest first.
      */
     private List<MatchedVolunteerRow> matchCalamityRing(Request request) {
-        // Old database search, turned off in VolunteerMatchRepository:
-        // return volunteerMatchRepository.findVolunteersInRingAroundRequest(
-        //         request.getRequestId(), request.getCreatorId(),
-        //         calamityExclusionRadiusMeters, calamityOuterRadiusMeters, inPersonMaxVolunteers);
-        log.warn("Location search is not connected yet: calamity request {} needs up to {} volunteers"
-                        + " between {}m and {}m", request.getRequestId(), inPersonMaxVolunteers,
-                calamityExclusionRadiusMeters, calamityOuterRadiusMeters);
-        return List.of();
+        List<MatchedVolunteerRow> matches = volunteerMatchRepository.findVolunteersInRingAroundRequest(
+                request.getRequestId(),
+                request.getCreatorId(),
+                calamityExclusionRadiusMeters,
+                calamityOuterRadiusMeters,
+                inPersonMaxVolunteers);
+
+        if (matches.isEmpty()) {
+            log.info("No volunteers between {}m and {}m for calamity request {}",
+                    calamityExclusionRadiusMeters, calamityOuterRadiusMeters, request.getRequestId());
+        }
+        return matches;
     }
 
     /**
-     * In-person: volunteers near the help location, at most {@code inPersonMaxVolunteers}.
+     * In-person: volunteers near the help location, or near the requester's saved
+     * location when the request has none (design decision, issue #94).
      *
-     * <p>CONNECT HERE: the AWS Location Service search built by Pradnya (request#88 row 9).
-     * Return its volunteers, nearest first. Until then this matches nobody.
+     * <p><b>To be replaced:</b> swap this database search for Pradnya's AWS Location Service
+     * search (request#88 row 9). Keep the same cap and nearest first.
      */
     private List<MatchedVolunteerRow> matchByProximity(Request request) {
-        // Old database search, turned off in VolunteerMatchRepository:
-        // return volunteerMatchRepository.findVolunteersNearRequest(
-        //         request.getRequestId(), request.getCreatorId(), inPersonRadiusMeters, inPersonMaxVolunteers);
-        log.warn("Location search is not connected yet: in-person request {} needs up to {} volunteers within {}m",
-                request.getRequestId(), inPersonMaxVolunteers, inPersonRadiusMeters);
-        return List.of();
+        List<MatchedVolunteerRow> matches = volunteerMatchRepository.findVolunteersNearRequest(
+                request.getRequestId(), request.getCreatorId(), inPersonRadiusMeters, inPersonMaxVolunteers);
+
+        if (matches.isEmpty()) {
+            // Either nobody is nearby or there is no location to search around. Both
+            // are ordinary outcomes, not errors -- the caller records the no-match.
+            log.info("No volunteers within {}m for in-person request {}",
+                    inPersonRadiusMeters, request.getRequestId());
+        }
+        return matches;
     }
 
     /** Remote: volunteers whose registered skills cover the request's category. */

@@ -14,8 +14,11 @@ import org.sfa.request.service.impl.VolunteerMatchServiceImpl;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -47,14 +50,59 @@ class CalamityAndSelfLeadMatchingTest {
 
     // ---------- calamity ----------
 
-    /** Until the AWS search is connected (request#88 row 9), in-person never falls back to skills. */
     @Test
-    void locationRoutesMatchNobodyUntilTheAwsSearchIsConnected() {
-        for (Boolean calamity : new Boolean[]{true, false}) {
-            assertTrue(service.resolveMatchedVolunteerRecipients(
-                    request("NO", calamity, "IN_PERSON", "SELF")).isEmpty());
-        }
-        verifyNoInteractions(repository);
+    void inPersonCalamitySearchesTheRingAroundTheHelpLocation() {
+        when(repository.findVolunteersInRingAroundRequest(anyString(), anyString(),
+                anyDouble(), anyDouble(), anyInt()))
+                .thenReturn(List.of(new StubVolunteer("VOL-1", "vol1@example.org")));
+
+        List<NotificationRecipient> recipients =
+                service.resolveMatchedVolunteerRecipients(request("NO", true, "IN_PERSON", "SELF"));
+
+        assertEquals(2, recipients.size());  // in-app + email for the one volunteer
+        verify(repository).findVolunteersInRingAroundRequest(
+                REQUEST_ID, REQUESTER, TWO_MILES, FIVE_MILES, MAX_VOLUNTEERS);
+        verify(repository, never()).findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt());
+        verify(repository, never()).findVolunteersByCategory(anyString(), anyString());
+    }
+
+    /** A request for someone else runs the same ring search as one for yourself. */
+    @Test
+    void calamityForSomeoneElseUsesTheSameRingSearch() {
+        when(repository.findVolunteersInRingAroundRequest(anyString(), anyString(),
+                anyDouble(), anyDouble(), anyInt()))
+                .thenReturn(List.of());
+
+        service.resolveMatchedVolunteerRecipients(request("NO", true, "IN_PERSON", "OTHER"));
+
+        verify(repository).findVolunteersInRingAroundRequest(
+                REQUEST_ID, REQUESTER, TWO_MILES, FIVE_MILES, MAX_VOLUNTEERS);
+    }
+
+    /** Nobody in the ring means no match. No wider search; the request goes to VOLUNTEER_NOT_FOUND. */
+    @Test
+    void emptyCalamityRingDoesNotWidenOrFallBack() {
+        when(repository.findVolunteersInRingAroundRequest(anyString(), anyString(),
+                anyDouble(), anyDouble(), anyInt()))
+                .thenReturn(List.of());
+
+        List<NotificationRecipient> recipients =
+                service.resolveMatchedVolunteerRecipients(request("NO", true, "IN_PERSON", "SELF"));
+
+        assertTrue(recipients.isEmpty());
+        verify(repository, never()).findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt());
+        verify(repository, never()).findVolunteersByCategory(anyString(), anyString());
+    }
+
+    @Test
+    void inPersonWithoutCalamityStillUsesTheNormalNearbySearch() {
+        when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt())).thenReturn(List.of());
+
+        service.resolveMatchedVolunteerRecipients(request("NO", false, "IN_PERSON", "SELF"));
+
+        verify(repository).findVolunteersNearRequest(REQUEST_ID, REQUESTER, RADIUS_METERS, MAX_VOLUNTEERS);
+        verify(repository, never()).findVolunteersInRingAroundRequest(anyString(), anyString(),
+                anyDouble(), anyDouble(), anyInt());
     }
 
     @Test
@@ -64,6 +112,20 @@ class CalamityAndSelfLeadMatchingTest {
         service.resolveMatchedVolunteerRecipients(request("NO", true, "REMOTE", "SELF"));
 
         verify(repository).findVolunteersByCategory("CAT-1", REQUESTER);
+        verify(repository, never()).findVolunteersInRingAroundRequest(anyString(), anyString(),
+                anyDouble(), anyDouble(), anyInt());
+    }
+
+    @Test
+    void customRadiiReachTheQuery() {
+        VolunteerMatchServiceImpl tuned = new VolunteerMatchServiceImpl(repository, RADIUS_METERS, 5, 1000, 4000);
+        when(repository.findVolunteersInRingAroundRequest(anyString(), anyString(),
+                anyDouble(), anyDouble(), anyInt()))
+                .thenReturn(List.of());
+
+        tuned.resolveMatchedVolunteerRecipients(request("NO", true, "IN_PERSON", "SELF"));
+
+        verify(repository).findVolunteersInRingAroundRequest(REQUEST_ID, REQUESTER, 1000, 4000, 5);
     }
 
     @Test

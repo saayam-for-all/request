@@ -2,6 +2,7 @@ package org.sfa.request.notification;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.sfa.request.dto.notification.NotificationChannel;
 import org.sfa.request.dto.notification.NotificationRecipient;
 import org.sfa.request.model.entity.HelpCategory;
@@ -16,6 +17,9 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -24,8 +28,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * The skill search for remote requests, and the recipients made from its result. The
- * distance searches are turned off until the AWS search is connected (request#88 row 9).
+ * Stage 2 of the notification flow: a notifiable request is routed to volunteers by
+ * proximity when the help must be delivered in person, and by skill when it is remote.
  */
 class VolunteerMatchRoutingTest {
 
@@ -91,6 +95,18 @@ class VolunteerMatchRoutingTest {
     // ---------- routing ----------
 
     @Test
+    void inPersonRequestRoutesByProximity() {
+        when(repository.findVolunteersNearRequest(eq("REQ-1"), eq(REQUESTER), anyDouble(), anyInt()))
+                .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
+
+        service.resolveMatchedVolunteerRecipients(
+                request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
+
+        verify(repository).findVolunteersNearRequest("REQ-1", REQUESTER, RADIUS_METERS, MAX_VOLUNTEERS);
+        verify(repository, never()).findVolunteersByCategory(anyString(), anyString());
+    }
+
+    @Test
     void remoteRequestRoutesBySkill() {
         when(repository.findVolunteersByCategory(eq("CAT-1"), eq(REQUESTER)))
                 .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
@@ -99,6 +115,20 @@ class VolunteerMatchRoutingTest {
                 request(RequestTypeEnum.REMOTE.getId(), "CAT-1"));
 
         verify(repository).findVolunteersByCategory("CAT-1", REQUESTER);
+        verify(repository, never()).findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt());
+    }
+
+    /** An in-person request must not fall back to skill matching when nobody is near. */
+    @Test
+    void inPersonRequestWithNoOneNearbyDoesNotFallBackToSkill() {
+        when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt()))
+                .thenReturn(List.of());
+
+        List<NotificationRecipient> recipients = service.resolveMatchedVolunteerRecipients(
+                request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
+
+        assertTrue(recipients.isEmpty());
+        verify(repository, never()).findVolunteersByCategory(anyString(), anyString());
     }
 
     @Test
@@ -110,6 +140,7 @@ class VolunteerMatchRoutingTest {
                 request(99, "CAT-1"));
 
         verify(repository).findVolunteersByCategory("CAT-1", REQUESTER);
+        verify(repository, never()).findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt());
     }
 
     @Test
@@ -120,6 +151,24 @@ class VolunteerMatchRoutingTest {
         service.resolveMatchedVolunteerRecipients(request(null, "CAT-1"));
 
         verify(repository).findVolunteersByCategory("CAT-1", REQUESTER);
+        verify(repository, never()).findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt());
+    }
+
+    /** The configured radius and cap are what reach the query, not hard-coded values. */
+    @Test
+    void proximitySearchUsesTheConfiguredRadiusAndCap() {
+        VolunteerMatchServiceImpl tuned = new VolunteerMatchServiceImpl(repository, 500.0, 3, 3218.69, 8046.72);
+        when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt()))
+                .thenReturn(List.of());
+
+        tuned.resolveMatchedVolunteerRecipients(request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
+
+        ArgumentCaptor<Double> radius = ArgumentCaptor.forClass(Double.class);
+        ArgumentCaptor<Integer> cap = ArgumentCaptor.forClass(Integer.class);
+        verify(repository).findVolunteersNearRequest(eq("REQ-1"), eq(REQUESTER), radius.capture(), cap.capture());
+
+        assertEquals(500.0, radius.getValue());
+        assertEquals(3, cap.getValue());
     }
 
     // ---------- recipient expansion ----------
@@ -140,11 +189,11 @@ class VolunteerMatchRoutingTest {
 
     @Test
     void volunteerWithNoEmailIsStillReachableInApp() {
-        when(repository.findVolunteersByCategory(anyString(), anyString()))
+        when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt()))
                 .thenReturn(List.of(volunteer("VOL-1", null)));
 
         List<NotificationRecipient> recipients = service.resolveMatchedVolunteerRecipients(
-                request(RequestTypeEnum.REMOTE.getId(), "CAT-1"));
+                request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
 
         assertEquals(1, recipients.size());
         assertEquals(NotificationChannel.IN_APP, recipients.get(0).getChannel());
@@ -158,5 +207,17 @@ class VolunteerMatchRoutingTest {
 
         assertTrue(recipients.isEmpty());
         verify(repository, never()).findVolunteersByCategory(anyString(), anyString());
+    }
+
+    /** Proximity matching does not need a help category; location is the criterion. */
+    @Test
+    void inPersonRequestWithNoHelpCategoryStillMatchesByProximity() {
+        when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt()))
+                .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
+
+        List<NotificationRecipient> recipients = service.resolveMatchedVolunteerRecipients(
+                request(RequestTypeEnum.IN_PERSON.getId(), null));
+
+        assertEquals(2, recipients.size());
     }
 }

@@ -22,9 +22,10 @@ Workflow file (draft): `src/main/resources/stepfunctions/volunteer-matching-v2.a
 
 ## Left to other rows of request#88
 
-- In-person and calamity searches: the AWS Location Service search (Pradnya, row 9). Our database searches are
-  commented out, so **these requests find nobody until it is connected** in `VolunteerMatchServiceImpl`
-  (`matchByProximity` and `matchCalamityRing`). It should use 25 km, or the 2 to 5 mile ring, nearest first.
+- In-person and calamity searches: for now they run in the database (PostGIS), with the code from Srinivas
+  and issue #94. They are **to be replaced** by the AWS Location Service search (Pradnya, row 9), which should
+  keep 25 km, or the 2 to 5 mile ring, nearest first. The places to change are marked in
+  `VolunteerMatchServiceImpl` (`matchByProximity` and `matchCalamityRing`).
 - Status changes, nobody found, and Accept to lead: rows 3, 5 and 6.
 - Emails, duplicate alerts and channel preferences: rows 17, 18, 21 and 22. Until row 18 is done, the workflow does
   not retry NotifyVolunteers, because a retry could alert people twice.

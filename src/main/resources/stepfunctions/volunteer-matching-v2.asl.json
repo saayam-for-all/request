@@ -78,12 +78,12 @@
     },
     "CalamityRoute": {
       "Type": "Pass",
-      "Comment": "In-person calamity: volunteers 2 to 5 miles away. Nobody until request#88 row 9 is connected.",
+      "Comment": "In-person calamity: volunteers 2 to 5 miles away. Searched in the database until the AWS Location Service (request#88 row 9) replaces it.",
       "Next": "AnyVolunteers"
     },
     "InPersonRoute": {
       "Type": "Pass",
-      "Comment": "In-person: volunteers nearby. Nobody until request#88 row 9 is connected.",
+      "Comment": "In-person: volunteers nearby. Searched in the database until the AWS Location Service (request#88 row 9) replaces it.",
       "Next": "AnyVolunteers"
     },
     "AnyVolunteers": {

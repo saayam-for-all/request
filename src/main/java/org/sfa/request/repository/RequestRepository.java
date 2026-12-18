@@ -125,16 +125,18 @@ Page<AdminRequestDTO> findAdminRequests(
         r.requestStatus = (
             SELECT rs
             FROM RequestStatus rs
-            WHERE rs.requestStatusId = 3
+            WHERE rs.requestStatusId = :inProgressStatusId
         ),
         r.lastUpdatedAt = CURRENT_TIMESTAMP
     WHERE r.requestId = :requestId
-      AND r.requestStatus.requestStatusId = 2
+      AND r.requestStatus.requestStatusId = :matchingStatusId
       AND r.leadVolunteerId IS NULL
     """)
 int assignLeadVolunteerIfUnassigned(
         @Param("requestId") String requestId,
-        @Param("volunteerId") String volunteerId
+        @Param("volunteerId") String volunteerId,
+        @Param("matchingStatusId") int matchingStatusId,
+        @Param("inProgressStatusId") int inProgressStatusId
 );
 
 }

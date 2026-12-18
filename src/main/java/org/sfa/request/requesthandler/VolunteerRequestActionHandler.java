@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.sfa.request.RequestApplication;
 import org.sfa.request.dto.VolunteerRequestActionDTO;
+import org.sfa.request.exception.types.ConflictException;
+import org.sfa.request.exception.types.InvalidRequestException;
 import org.sfa.request.response.SaayamResponse;
 import org.sfa.request.service.api.RequestService;
 
@@ -76,6 +78,24 @@ public class VolunteerRequestActionHandler implements
             return createResponse(
                     200,
                     objectMapper.writeValueAsString(response)
+            );
+
+        } catch (ConflictException e) {
+
+            return createResponse(
+                    409,
+                    "{\"message\":\""
+                            + escapeJson(e.getMessage())
+                            + "\"}"
+            );
+
+        } catch (InvalidRequestException e) {
+
+            return createResponse(
+                    400,
+                    "{\"message\":\""
+                            + escapeJson(e.getMessage())
+                            + "\"}"
             );
 
         } catch (Exception e) {

@@ -1332,11 +1332,25 @@ public SaayamResponse<String> processVolunteerAction(
     int updated =
             requestRepository.assignLeadVolunteerIfUnassigned(
                     requestId,
-                    volunteerId
+                    volunteerId,
+                    RequestStatusEnum.MATCHING_VOLUNTEER.getId(),
+                    RequestStatusEnum.IN_PROGRESS.getId()
             );
 
     // Someone else already accepted
     if (updated == 0) {
+
+        boolean alreadyLead = requestRepository.findById(requestId)
+                .map(r -> volunteerId.equals(r.getLeadVolunteerId()))
+                .orElse(false);
+
+        if (alreadyLead) {
+            return SaayamResponse.success(
+                    SaayamStatusCode.REQUEST_VOLUNTEER_ACCEPTED,
+                    "Volunteer is already the lead for this request",
+                    "ACCEPTED"
+            );
+        }
 
         logger.info(
                 "Volunteer {} could not accept request {} because it is already assigned",

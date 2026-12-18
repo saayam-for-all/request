@@ -18,10 +18,8 @@ import software.amazon.awssdk.services.ses.model.SendEmailRequest;
 /**
  * Sends one email through AWS SES. Copied from {@code dev}.
  *
- * <p><b>Not connected to the matching workflow yet.</b> NotifyVolunteers saves website alerts only.
- * Connect it after: a verified SES sender ({@code AWS_SES_SENDER_EMAIL}), skipping bad addresses
- * without failing the others (request#88 row 17), the email content (row 21) and only emailing
- * volunteers who want emails (row 22).
+ * <p>Used by {@code VolunteerEmailServiceImpl}, which is switched off by default. Why, and what it
+ * waits for: see {@code org.sfa.request.service.email.package-info}.
  */
 @Slf4j
 @Service

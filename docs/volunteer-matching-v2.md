@@ -19,7 +19,7 @@ Workflow file (draft): `src/main/resources/stepfunctions/volunteer-matching-v2.a
 | Remote: same category. In-person: within 25 km. Calamity: 2 to 5 miles | Volunteers closer than 2 miles to a calamity are probably affected too. |
 | At most 25 volunteers on every route | PM decision D6. |
 | Save alerts with the in-app notification code copied from `dev` | One version for everyone, so rows 17 and 18 can build on it. Emails are not connected yet. |
-| Email code from `dev` is included but not connected | It needs a verified SES sender (`AWS_SES_SENDER_EMAIL`) and rows 17, 21 and 22 first. Then NotifyVolunteers can call `EmailNotificationService` for each volunteer with an email address. |
+| Emails are built in, switched off (`VOLUNTEER_EMAILS_ENABLED`), with three plug-ins | Rows 17, 21 and 22 each replace one plug-in in `org.sfa.request.service.email` without editing the rest. Emails go out only after the website alerts are saved, and an email problem never fails the step. Needs AWS SES first (row 11 for access). |
 
 ## Left to other rows of request#88
 

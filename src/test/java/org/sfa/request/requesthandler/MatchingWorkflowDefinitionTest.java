@@ -7,6 +7,7 @@ import org.sfa.request.exception.types.ConflictException;
 import org.sfa.request.model.enums.MatchingRoute;
 import org.sfa.request.service.api.MatchingWorkflowService;
 import org.sfa.request.service.api.VolunteerAlertService;
+import org.sfa.request.service.api.VolunteerEmailService;
 
 import java.util.List;
 import java.util.Map;
@@ -31,7 +32,7 @@ class MatchingWorkflowDefinitionTest {
         workflow = new WorkflowRunner(Map.of(
                 "MatchVolunteers", input -> new MatchVolunteersHandler(matching).handleRequest(input, null),
                 "AssignSelfLead", input -> new AssignSelfLeadHandler(matching).handleRequest(input, null),
-                "NotifyVolunteers", input -> new NotifyVolunteersHandler(alerts).handleRequest(input, null)));
+                "NotifyVolunteers", input -> new NotifyVolunteersHandler(alerts, mock(VolunteerEmailService.class)).handleRequest(input, null)));
     }
 
     @Test

@@ -7,6 +7,8 @@ import org.sfa.request.exception.types.InvalidRequestException;
 import org.sfa.request.exception.types.NotFoundException;
 import org.sfa.request.model.enums.MatchingRoute;
 import org.sfa.request.service.api.MatchingWorkflowService;
+import org.sfa.request.service.api.VolunteerAlertService;
+import org.sfa.request.service.api.VolunteerEmailService;
 
 import java.util.List;
 import java.util.Map;
@@ -61,5 +63,31 @@ class MatchingStepHandlersTest {
         assertThrows(InvalidRequestException.class,
                 () -> new AssignSelfLeadHandler(service).handleRequest(null, null));
         verifyNoInteractions(service);
+    }
+
+    @Test
+    void notifySavesAlertsBeforeSendingEmails() {
+        VolunteerAlertService alerts = mock(VolunteerAlertService.class);
+        VolunteerEmailService emails = mock(VolunteerEmailService.class);
+        when(alerts.saveAlerts("REQ-1", List.of("VOL-1"))).thenReturn(1);
+
+        Map<String, Object> output = new NotifyVolunteersHandler(alerts, emails).handleRequest(
+                Map.of("requestId", "REQ-1", "volunteers", List.of(Map.of("user_id", "VOL-1"))), null);
+
+        assertEquals(Map.of("requestId", "REQ-1", "alerted", 1, "emailed", 0), output);
+        var order = org.mockito.Mockito.inOrder(alerts, emails);
+        order.verify(alerts).saveAlerts("REQ-1", List.of("VOL-1"));
+        order.verify(emails).sendEmails("REQ-1", List.of("VOL-1"));
+    }
+
+    @Test
+    void noEmailsWhenSavingAlertsFails() {
+        VolunteerAlertService alerts = mock(VolunteerAlertService.class);
+        VolunteerEmailService emails = mock(VolunteerEmailService.class);
+        when(alerts.saveAlerts("REQ-1", List.of("VOL-1"))).thenThrow(new IllegalStateException("db down"));
+
+        assertThrows(IllegalStateException.class, () -> new NotifyVolunteersHandler(alerts, emails).handleRequest(
+                Map.of("requestId", "REQ-1", "volunteers", List.of(Map.of("user_id", "VOL-1"))), null));
+        verifyNoInteractions(emails);
     }
 }

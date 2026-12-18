@@ -158,4 +158,14 @@ public interface VolunteerMatchRepository extends JpaRepository<Request, String>
                                                                 @Param("minMeters") double minMeters,
                                                                 @Param("maxMeters") double maxMeters,
                                                                 @Param("maxResults") int maxResults);
+
+    /** Email addresses of the given users, for the volunteer emails sent after matching. */
+    @Query(value = """
+            SELECT u.user_id               AS "userId",
+                   u.primary_email_address AS "emailAddress",
+                   u.primary_phone_number  AS "phoneNumber"
+            FROM virginia_dev_saayam_rdbms.users u
+            WHERE u.user_id IN (:userIds)
+            """, nativeQuery = true)
+    List<MatchedVolunteerRow> findContactsByUserIds(@Param("userIds") List<String> userIds);
 }

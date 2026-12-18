@@ -271,6 +271,8 @@
                         <testInclude>**/VolunteerAlertServiceImplTest.java</testInclude>
                         <testInclude>**/InAppNotificationServiceImplTest.java</testInclude>
                         <testInclude>**/EmailNotificationServiceImplTest.java</testInclude>
+                        <testInclude>**/VolunteerEmailServiceImplTest.java</testInclude>
+                        <testInclude>**/VolunteerEmailDefaultsTest.java</testInclude>
                         <testInclude>**/MatchingWorkflowDefinitionTest.java</testInclude>
                         <testInclude>**/WorkflowRunner.java</testInclude>
                         <testInclude>**/MatchingWorkflowStartTest.java</testInclude>

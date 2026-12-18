@@ -52,21 +52,44 @@ final class WorkflowRunner {
     private String callLambda(Map<String, Object> state, Map<String, Object> data) {
         Map<String, Object> call = resolve((Map<String, Object>) state.get("Parameters"), data);
         String function = ((String) call.get("FunctionName")).replace("${", "").replace("FunctionArn}", "");
-        try {
-            Map<String, Object> payload = functions.get(function).apply((Map<String, Object>) call.get("Payload"));
-            Map<String, Object> result =
-                    resolve((Map<String, Object>) state.get("ResultSelector"), Map.of("Payload", payload));
-            data.put(((String) state.get("ResultPath")).substring(2), result);
-            return (String) state.get("Next");
-        } catch (RuntimeException e) {
-            for (Map<String, Object> rule : (List<Map<String, Object>>) state.getOrDefault("Catch", List.of())) {
-                List<String> errors = (List<String>) rule.get("ErrorEquals");
-                if (errors.contains("States.ALL") || errors.contains(e.getClass().getName())) {
+        Map<Map<String, Object>, Integer> retriesUsed = new java.util.IdentityHashMap<>();
+        while (true) {
+            try {
+                Map<String, Object> payload = functions.get(function).apply((Map<String, Object>) call.get("Payload"));
+                Map<String, Object> result =
+                        resolve((Map<String, Object>) state.get("ResultSelector"), Map.of("Payload", payload));
+                data.put(((String) state.get("ResultPath")).substring(2), result);
+                return (String) state.get("Next");
+            } catch (RuntimeException e) {
+                // Like Step Functions: the first Retry rule that matches decides. MaxAttempts
+                // defaults to 3. Waiting between attempts is skipped.
+                Map<String, Object> retry = firstMatching(
+                        (List<Map<String, Object>>) state.getOrDefault("Retry", List.of()), e);
+                if (retry != null) {
+                    int used = retriesUsed.getOrDefault(retry, 0);
+                    if (used < ((Number) retry.getOrDefault("MaxAttempts", 3)).intValue()) {
+                        retriesUsed.put(retry, used + 1);
+                        continue;
+                    }
+                }
+                Map<String, Object> rule = firstMatching(
+                        (List<Map<String, Object>>) state.getOrDefault("Catch", List.of()), e);
+                if (rule != null) {
                     return (String) rule.get("Next");
                 }
+                throw e;
             }
-            throw e;
         }
+    }
+
+    private static Map<String, Object> firstMatching(List<Map<String, Object>> rules, RuntimeException e) {
+        for (Map<String, Object> rule : rules) {
+            List<String> errors = (List<String>) rule.get("ErrorEquals");
+            if (errors.contains("States.ALL") || errors.contains(e.getClass().getName())) {
+                return rule;
+            }
+        }
+        return null;
     }
 
     private static String choose(Map<String, Object> state, Map<String, Object> data) {

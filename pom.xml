@@ -276,6 +276,10 @@
                         <testInclude>**/MatchingWorkflowDefinitionTest.java</testInclude>
                         <testInclude>**/WorkflowRunner.java</testInclude>
                         <testInclude>**/MatchingWorkflowStartTest.java</testInclude>
+                        <testInclude>**/VolunteerNotFoundServiceImplTest.java</testInclude>
+                        <testInclude>**/VolunteerNotFoundHandlersTest.java</testInclude>
+                        <testInclude>**/VolunteerNotFoundWorkflowTest.java</testInclude>
+                        <testInclude>**/NotificationLambdaVolunteerNotFoundTest.java</testInclude>
                     </testIncludes>
                 </configuration>
             </plugin>

@@ -137,4 +137,30 @@ int assignLeadVolunteerIfUnassigned(
         @Param("volunteerId") String volunteerId
 );
 
+/**
+ * Request #94, row 5. Moves a request that is still waiting for a volunteer to
+ * VOLUNTEER_NOT_FOUND. The WHERE clause makes this and a volunteer's Accept
+ * mutually exclusive: whichever runs first wins, and the other updates no row.
+ *
+ * @return 1 if the request was moved, 0 if it was not waiting (or does not exist)
+ */
+@Modifying
+@Query("""
+    UPDATE Request r
+    SET r.requestStatus = (
+            SELECT rs
+            FROM RequestStatus rs
+            WHERE rs.requestStatusId = :notFoundStatusId
+        ),
+        r.lastUpdatedAt = CURRENT_TIMESTAMP
+    WHERE r.requestId = :requestId
+      AND r.requestStatus.requestStatusId = :matchingStatusId
+      AND r.leadVolunteerId IS NULL
+    """)
+int markVolunteerNotFoundIfUnassigned(
+        @Param("requestId") String requestId,
+        @Param("matchingStatusId") int matchingStatusId,
+        @Param("notFoundStatusId") int notFoundStatusId
+);
+
 }

@@ -8,6 +8,7 @@ import org.sfa.request.model.enums.MatchingRoute;
 import org.sfa.request.service.api.MatchingWorkflowService;
 import org.sfa.request.service.api.VolunteerAlertService;
 import org.sfa.request.service.api.VolunteerEmailService;
+import org.sfa.request.service.api.VolunteerNotFoundService;
 
 import java.util.List;
 import java.util.Map;
@@ -26,14 +27,19 @@ class MatchingWorkflowDefinitionTest {
 
     private final MatchingWorkflowService matching = mock(MatchingWorkflowService.class);
     private final VolunteerAlertService alerts = mock(VolunteerAlertService.class);
+    private final VolunteerNotFoundService notFound = mock(VolunteerNotFoundService.class);
     private WorkflowRunner workflow;
 
     @BeforeEach
     void setUp() throws Exception {
+        when(notFound.markNoMatch("REQ-1")).thenReturn(VolunteerNotFoundService.Outcome.MARKED);
+        when(notFound.alertSteward("REQ-1")).thenReturn(VolunteerNotFoundService.AlertResult.SENT);
         workflow = new WorkflowRunner(Map.of(
                 "MatchVolunteers", input -> new MatchVolunteersHandler(matching).handleRequest(input, null),
                 "AssignSelfLead", input -> new AssignSelfLeadHandler(matching).handleRequest(input, null),
-                "NotifyVolunteers", input -> new NotifyVolunteersHandler(alerts, mock(VolunteerEmailService.class)).handleRequest(input, null)));
+                "NotifyVolunteers", input -> new NotifyVolunteersHandler(alerts, mock(VolunteerEmailService.class)).handleRequest(input, null),
+                "MarkVolunteerNotFound", input -> new MarkVolunteerNotFoundHandler(notFound).handleRequest(input, null),
+                "AlertSteward", input -> new AlertStewardHandler(notFound).handleRequest(input, null)));
     }
 
     @Test

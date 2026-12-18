@@ -96,7 +96,7 @@
           "Next": "NotifyVolunteers"
         }
       ],
-      "Default": "NobodyFound"
+      "Default": "MarkVolunteerNotFound"
     },
     "AssignSelfLead": {
       "Type": "Task",
@@ -184,6 +184,103 @@
       "Next": "VolunteersAlerted",
       "Comment": "Retried only when no alert was saved (AlertsNotSavedException), so a retry cannot alert anyone twice. Other errors are not retried until request#88 row 18 is done."
     },
+    "MarkVolunteerNotFound": {
+      "Type": "Task",
+      "Comment": "request#88 row 5. Moves a request still waiting for a volunteer to VOLUNTEER_NOT_FOUND. The update is guarded (status MATCHING_VOLUNTEER, no lead), so retrying it is safe.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${MarkVolunteerNotFoundFunctionArn}",
+        "Payload": {
+          "requestId.$": "$.requestId"
+        }
+      },
+      "ResultSelector": {
+        "value.$": "$.Payload"
+      },
+      "ResultPath": "$.notFound",
+      "TimeoutSeconds": 120,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "org.sfa.request.exception.types.InvalidRequestException"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Next": "NeedsStewardAlert"
+    },
+    "NeedsStewardAlert": {
+      "Type": "Choice",
+      "Comment": "Alert when the request is (now) VOLUNTEER_NOT_FOUND, including ALREADY_MARKED: a retried mark whose first attempt committed but whose reply was lost returns ALREADY_MARKED, and the steward must still hear. The alert carries an idempotency key, so a repeat is safe. Alert too when the status row is missing. A request that was accepted, cancelled or not found is left alone.",
+      "Choices": [
+        {
+          "Variable": "$.notFound.value.outcome",
+          "StringEquals": "MARKED",
+          "Next": "AlertSteward"
+        },
+        {
+          "Variable": "$.notFound.value.outcome",
+          "StringEquals": "STATUS_ROW_MISSING",
+          "Next": "AlertSteward"
+        },
+        {
+          "Variable": "$.notFound.value.outcome",
+          "StringEquals": "ALREADY_MARKED",
+          "Next": "AlertSteward"
+        }
+      ],
+      "Default": "RequestStopped"
+    },
+    "AlertSteward": {
+      "Type": "Task",
+      "Comment": "request#88 row 5. Separate from the status change, so a failed alert is retried without repeating it. The payload carries an idempotency key for repeats.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AlertStewardFunctionArn}",
+        "Payload": {
+          "requestId.$": "$.requestId"
+        }
+      },
+      "ResultSelector": {
+        "value.$": "$.Payload"
+      },
+      "ResultPath": "$.stewardAlert",
+      "TimeoutSeconds": 60,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "org.sfa.request.exception.types.InvalidRequestException"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "StewardAlertFailed"
+        }
+      ],
+      "Next": "NobodyFound"
+    },
     "SelfLeadAssigned": {
       "Type": "Succeed",
       "Comment": "Status change: request#88 row 3."
@@ -194,11 +291,16 @@
     },
     "NobodyFound": {
       "Type": "Succeed",
-      "Comment": "Status and steward alert: request#88 row 5."
+      "Comment": "Marked VOLUNTEER_NOT_FOUND and the steward alert was handed over (request#88 row 5)."
     },
     "RequestStopped": {
       "Type": "Succeed",
       "Comment": "Cancelled, deleted, or already handled."
+    },
+    "StewardAlertFailed": {
+      "Type": "Fail",
+      "Error": "StewardAlertFailed",
+      "Cause": "The request is VOLUNTEER_NOT_FOUND, but the steward alert could not be sent after retries. It still shows in the admin view; a failed execution can be alarmed on in CloudWatch."
     },
     "UnknownRoute": {
       "Type": "Fail",

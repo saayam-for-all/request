@@ -46,12 +46,49 @@
     },
     "ChooseRoute": {
       "Type": "Choice",
+      "Comment": "MatchVolunteers already searched in the right way for the route. This makes the four routes visible.",
       "Choices": [
         {
           "Variable": "$.match.value.route",
           "StringEquals": "SELF_LEAD",
           "Next": "AssignSelfLead"
         },
+        {
+          "Variable": "$.match.value.route",
+          "StringEquals": "REMOTE",
+          "Next": "RemoteRoute"
+        },
+        {
+          "Variable": "$.match.value.route",
+          "StringEquals": "CALAMITY",
+          "Next": "CalamityRoute"
+        },
+        {
+          "Variable": "$.match.value.route",
+          "StringEquals": "IN_PERSON",
+          "Next": "InPersonRoute"
+        }
+      ],
+      "Default": "UnknownRoute"
+    },
+    "RemoteRoute": {
+      "Type": "Pass",
+      "Comment": "Not in-person: volunteers with the request's skill.",
+      "Next": "AnyVolunteers"
+    },
+    "CalamityRoute": {
+      "Type": "Pass",
+      "Comment": "In-person calamity: volunteers 2 to 5 miles away. Nobody until request#88 row 9 is connected.",
+      "Next": "AnyVolunteers"
+    },
+    "InPersonRoute": {
+      "Type": "Pass",
+      "Comment": "In-person: volunteers nearby. Nobody until request#88 row 9 is connected.",
+      "Next": "AnyVolunteers"
+    },
+    "AnyVolunteers": {
+      "Type": "Choice",
+      "Choices": [
         {
           "Variable": "$.match.value.volunteers[0]",
           "IsPresent": true,
@@ -152,6 +189,11 @@
     "RequestStopped": {
       "Type": "Succeed",
       "Comment": "Cancelled, deleted, or already handled."
+    },
+    "UnknownRoute": {
+      "Type": "Fail",
+      "Error": "UnknownRoute",
+      "Cause": "MatchVolunteers returned a route this workflow does not know."
     }
   }
 }

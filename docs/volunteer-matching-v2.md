@@ -6,6 +6,8 @@ Workflow file (draft): `src/main/resources/stepfunctions/volunteer-matching-v2.a
 ## Flow
 
 1. **MatchVolunteers** picks the route and finds up to 25 volunteers.
+   **ChooseRoute** then shows the route as its own path (creator leads, remote, calamity or in-person). The search
+   itself already happened in MatchVolunteers, so the three search routes join again at **AnyVolunteers**.
 2. The creator leads: **AssignSelfLead** saves the creator as LEAD in `volunteers_assigned`.
 3. Volunteers were found: **NotifyVolunteers** saves one alert each, with `req_id` and `action_status = PENDING`.
 

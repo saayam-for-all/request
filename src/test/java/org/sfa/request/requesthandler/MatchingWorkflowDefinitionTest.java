@@ -43,11 +43,27 @@ class MatchingWorkflowDefinitionTest {
     }
 
     @Test
+    void eachRouteShowsInTheWorkflow() {
+        givenMatch(MatchingRoute.REMOTE, "VOL-1");
+        assertEquals("VolunteersAlerted", workflow.run("REQ-1"));
+        assertEquals(List.of("MatchVolunteers", "ChooseRoute", "RemoteRoute", "AnyVolunteers", "NotifyVolunteers",
+                "VolunteersAlerted"), workflow.visited);
+
+        for (MatchingRoute route : List.of(MatchingRoute.CALAMITY, MatchingRoute.IN_PERSON)) {
+            workflow.visited.clear();
+            givenMatch(route);
+            assertEquals("NobodyFound", workflow.run("REQ-1"));
+            assertEquals(route == MatchingRoute.CALAMITY ? "CalamityRoute" : "InPersonRoute", workflow.visited.get(2));
+        }
+    }
+
+    @Test
     void theCreatorLeads() {
         givenMatch(MatchingRoute.SELF_LEAD);
         when(matching.assignSelfLead("REQ-1")).thenReturn("SID-1");
 
         assertEquals("SelfLeadAssigned", workflow.run("REQ-1"));
+        assertEquals(List.of("MatchVolunteers", "ChooseRoute", "AssignSelfLead", "SelfLeadAssigned"), workflow.visited);
         verifyNoInteractions(alerts);
     }
 

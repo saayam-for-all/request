@@ -42,6 +42,8 @@ final class WorkflowRunner {
                 }
                 case "Choice" -> name = choose(state, data);
                 case "Task" -> name = callLambda(state, data);
+                case "Pass" -> name = (String) state.get("Next");
+                case "Fail" -> throw new IllegalStateException((String) state.get("Error"));
                 default -> throw new IllegalStateException("Unsupported state " + name);
             }
         }

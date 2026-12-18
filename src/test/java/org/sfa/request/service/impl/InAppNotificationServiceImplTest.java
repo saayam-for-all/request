@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -56,6 +57,39 @@ class InAppNotificationServiceImplTest {
 
         assertThrows(IllegalStateException.class, () -> service.record(
                 event(NotificationEventType.REQUEST_CREATED), recipient()));
+    }
+
+    /** 25 volunteers used to mean 50 identical lookups. Now the IDs are looked up once. */
+    @Test
+    void looksUpTheTypeAndChannelOnlyOnce() {
+        givenLookups(NotificationEventType.REQUEST_CREATED);
+
+        for (int i = 0; i < 25; i++) {
+            service.record(event(NotificationEventType.REQUEST_CREATED), recipient());
+        }
+
+        verify(types, times(1)).findByTypeName("REQUEST_CREATED");
+        verify(channels, times(1)).findByChannelName("IN_APP");
+        verify(notifications, times(25)).save(any());
+    }
+
+    /** Once the DB team adds the missing type, alerts work without a restart. */
+    @Test
+    void aMissingTypeIsNotRemembered() {
+        when(types.findByTypeName("REQUEST_CREATED")).thenReturn(Optional.empty());
+        assertThrows(IllegalStateException.class, () -> service.record(
+                event(NotificationEventType.REQUEST_CREATED), recipient()));
+
+        givenLookups(NotificationEventType.REQUEST_CREATED);
+        service.record(event(NotificationEventType.REQUEST_CREATED), recipient());
+
+        verify(notifications).save(any());
+    }
+
+    private void givenLookups(NotificationEventType type) {
+        when(types.findByTypeName(type.name())).thenReturn(Optional.of(new NotificationType(7, type.name(), null)));
+        when(channels.findByChannelName("IN_APP"))
+                .thenReturn(Optional.of(new NotificationChannelRef(1, "IN_APP", null)));
     }
 
     private Notification record(NotificationEventType type) {

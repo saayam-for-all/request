@@ -17,6 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.ZonedDateTime;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Writes in-app notifications into the shared {@code notifications} table.
@@ -24,6 +26,10 @@ import java.time.ZonedDateTime;
  * <p>{@code type_id} and {@code channel_id} are NOT NULL foreign keys, so the
  * {@code notification_types} and {@code notification_channels} lookup tables must be
  * seeded before this can run.
+ *
+ * <p>Changed from {@code dev}: the two lookup IDs are remembered after the first time, instead of
+ * being read again for every volunteer (25 volunteers used to mean 50 identical lookups). They
+ * are fixed reference data. A missing row is not remembered, so it is found once the DB team adds it.
  */
 @Slf4j
 @Service
@@ -43,27 +49,33 @@ public class InAppNotificationServiceImpl implements InAppNotificationService {
     private final NotificationTypeRepository notificationTypeRepository;
     private final NotificationChannelRepository notificationChannelRepository;
 
+    /** Type name to {@code notification_types.type_id}, filled on first use. */
+    private final Map<String, Integer> typeIds = new ConcurrentHashMap<>();
+
+    /** Channel name to {@code notification_channels.channel_id}, filled on first use. */
+    private final Map<String, Integer> channelIds = new ConcurrentHashMap<>();
+
     @Override
     @Transactional
     public void record(NotificationEvent event, NotificationRecipient recipient) {
-        NotificationType type = notificationTypeRepository
-                .findByTypeName(event.getEventType().name())
+        Integer typeId = typeIds.computeIfAbsent(event.getEventType().name(), name -> notificationTypeRepository
+                .findByTypeName(name)
+                .map(NotificationType::getTypeId)
                 .orElseThrow(() -> new IllegalStateException(
-                        "notification_types is missing row '" + event.getEventType().name()
-                                + "'. Seed the notification lookup tables."));
+                        "notification_types is missing row '" + name + "'. Seed the notification lookup tables.")));
 
-        NotificationChannelRef channel = notificationChannelRepository
-                .findByChannelName(IN_APP_CHANNEL_NAME)
+        Integer channelId = channelIds.computeIfAbsent(IN_APP_CHANNEL_NAME, name -> notificationChannelRepository
+                .findByChannelName(name)
+                .map(NotificationChannelRef::getChannelId)
                 .orElseThrow(() -> new IllegalStateException(
-                        "notification_channels is missing row '" + IN_APP_CHANNEL_NAME
-                                + "'. Seed the notification lookup tables."));
+                        "notification_channels is missing row '" + name + "'. Seed the notification lookup tables.")));
 
         ZonedDateTime now = ZonedDateTime.now();
 
         Notification notification = Notification.builder()
                 .userId(recipient.getUserId())
-                .typeId(type.getTypeId())
-                .channelId(channel.getChannelId())
+                .typeId(typeId)
+                .channelId(channelId)
                 .message(buildMessage(event))
                 .status(STATUS_UNREAD)
                 .createdAt(now)

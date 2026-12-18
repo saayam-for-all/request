@@ -44,9 +44,11 @@ public interface VolunteerMatchRepository extends JpaRepository<Request, String>
             WHERE us.cat_id = :catId
               AND u.user_id <> :requesterId
             ORDER BY u.user_id
+            LIMIT :maxResults
             """, nativeQuery = true)
     List<MatchedVolunteerRow> findVolunteersByCategory(@Param("catId") String catId,
-                                                       @Param("requesterId") String requesterId);
+                                                       @Param("requesterId") String requesterId,
+                                                       @Param("maxResults") int maxResults);
 
     /**
      * Proximity matching, used for IN_PERSON requests.

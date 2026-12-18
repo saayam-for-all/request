@@ -105,6 +105,6 @@ class MatchingWorkflowDefinitionTest {
 
     private void givenMatch(MatchingRoute route, String... volunteers) {
         when(matching.matchVolunteers("REQ-1")).thenReturn(new MatchVolunteersResultDTO(
-                route, "REQ-1", "SID-1", "Subject", "Description", "4.3.1", List.of(volunteers)));
+                route, "REQ-1", List.of(volunteers)));
     }
 }

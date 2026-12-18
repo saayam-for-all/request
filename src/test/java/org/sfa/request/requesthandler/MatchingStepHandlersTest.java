@@ -27,15 +27,14 @@ class MatchingStepHandlersTest {
 
     @Test
     void matchVolunteersReturnsTheJsonTheWorkflowReads() throws Exception {
-        when(service.matchVolunteers("REQ-1")).thenReturn(new MatchVolunteersResultDTO(
-                MatchingRoute.REMOTE, "REQ-1", "SID-1", "Subject", "Description", "4.3.1", List.of("SID-2")));
+        when(service.matchVolunteers("REQ-1")).thenReturn(
+                new MatchVolunteersResultDTO(MatchingRoute.REMOTE, "REQ-1", List.of("SID-2")));
 
         Map<String, Object> output =
                 new MatchVolunteersHandler(service).handleRequest(Map.of("requestId", "REQ-1"), null);
 
         assertEquals(mapper.readTree("""
-                {"route":"REMOTE","requestId":"REQ-1","requesterId":"SID-1","requestSubject":"Subject",
-                 "requestDescription":"Description","helpCategoryId":"4.3.1","volunteers":[{"user_id":"SID-2"}]}
+                {"route":"REMOTE","requestId":"REQ-1","volunteers":[{"user_id":"SID-2"}]}
                 """), mapper.readTree(mapper.writeValueAsString(output)));
     }
 

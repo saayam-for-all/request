@@ -6,7 +6,6 @@ import org.sfa.request.dto.notification.NotificationChannel;
 import org.sfa.request.dto.notification.NotificationEvent;
 import org.sfa.request.dto.notification.NotificationEventType;
 import org.sfa.request.dto.notification.NotificationRecipient;
-import org.sfa.request.exception.types.ConflictException;
 import org.sfa.request.exception.types.NotFoundException;
 import org.sfa.request.model.entity.Request;
 import org.sfa.request.repository.RequestRepository;
@@ -34,9 +33,7 @@ public class VolunteerAlertServiceImpl implements VolunteerAlertService {
     public int saveAlerts(String requestId, List<String> volunteerIds) {
         Request request = requestRepository.findById(requestId)
                 .orElseThrow(() -> new NotFoundException("Request " + requestId + " not found"));
-        if (!MatchingWorkflowServiceImpl.isMatchable(request)) {
-            throw new ConflictException("Request " + requestId + " is not waiting for a volunteer");
-        }
+        MatchingRules.requireWaitingForVolunteer(request);
 
         NotificationEvent event = NotificationEvent.builder()
                 .eventType(NotificationEventType.REQUEST_CREATED)

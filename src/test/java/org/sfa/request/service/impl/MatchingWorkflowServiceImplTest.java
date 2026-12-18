@@ -4,8 +4,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.sfa.request.dto.MatchVolunteersResultDTO;
-import org.sfa.request.dto.notification.NotificationChannel;
-import org.sfa.request.dto.notification.NotificationRecipient;
 import org.sfa.request.exception.types.ConflictException;
 import org.sfa.request.exception.types.InvalidRequestException;
 import org.sfa.request.exception.types.NotFoundException;
@@ -21,13 +19,13 @@ import org.sfa.request.repository.RequestRepository;
 import org.sfa.request.repository.VolunteerAssignedRepository;
 import org.sfa.request.service.api.VolunteerMatchService;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -55,33 +53,22 @@ class MatchingWorkflowServiceImplTest {
     }
 
     @Test
-    void returnsTheRouteRequestDetailsAndEachVolunteerOnce() {
+    void returnsTheRouteAndTheVolunteersFound() {
         givenRequest("NO", true, "IN_PERSON");
-        when(matcher.resolveMatchedVolunteerRecipients(any())).thenReturn(List.of(
-                new NotificationRecipient("VOL-1", NotificationChannel.IN_APP, null),
-                new NotificationRecipient("VOL-1", NotificationChannel.EMAIL, "vol1@example.org"),
-                new NotificationRecipient("VOL-2", NotificationChannel.IN_APP, null)));
+        when(matcher.findVolunteerIds(any(), eq(MatchingRoute.CALAMITY), eq(3))).thenReturn(List.of("VOL-1", "VOL-2"));
 
-        MatchVolunteersResultDTO result = service.matchVolunteers(REQUEST_ID);
-
-        assertEquals(new MatchVolunteersResultDTO(MatchingRoute.CALAMITY, REQUEST_ID, CREATOR,
-                "Subject", "Description", "4.3.1", List.of("VOL-1", "VOL-2")), result);
+        assertEquals(new MatchVolunteersResultDTO(MatchingRoute.CALAMITY, REQUEST_ID, List.of("VOL-1", "VOL-2")),
+                service.matchVolunteers(REQUEST_ID));
     }
 
+    /** The one cap setting reaches the search on every route. */
     @Test
-    void neverAsksTheCreatorOrThePersonBeingHelped() {
-        givenRequest("NO", false, "IN_PERSON");
-        givenMatches(BENEFICIARY, CREATOR, "VOL-1");
-
-        assertEquals(List.of("VOL-1"), service.matchVolunteers(REQUEST_ID).volunteerIds());
-    }
-
-    @Test
-    void capsTheNumberOfVolunteersAndKeepsTheirOrder() {
+    void passesTheCapToTheSearch() {
         givenRequest("NO", false, "REMOTE");
-        givenMatches("VOL-4", "VOL-1", "VOL-3", "VOL-2");
 
-        assertEquals(List.of("VOL-4", "VOL-1", "VOL-3"), service.matchVolunteers(REQUEST_ID).volunteerIds());
+        service.matchVolunteers(REQUEST_ID);
+
+        verify(matcher).findVolunteerIds(any(), eq(MatchingRoute.REMOTE), eq(3));
     }
 
     @Test
@@ -168,11 +155,6 @@ class MatchingWorkflowServiceImplTest {
         verify(assignments, never()).save(any());
     }
 
-    private void givenMatches(String... ids) {
-        when(matcher.resolveMatchedVolunteerRecipients(any())).thenReturn(Arrays.stream(ids)
-                .map(id -> new NotificationRecipient(id, NotificationChannel.IN_APP, null)).toList());
-    }
-
     private void givenLead(String volunteerId) {
         when(assignments.findByRequestId(REQUEST_ID)).thenReturn(List.of(VolunteerAssigned.builder()
                 .requestId(REQUEST_ID).volunteerId(volunteerId).volunteerType("LEAD").build()));
@@ -201,8 +183,6 @@ class MatchingWorkflowServiceImplTest {
         request.setRequestType(type);
         request.setRequestStatus(status);
         request.setHelpCategory(category);
-        request.setRequestSubject("Subject");
-        request.setRequestDescription("Description");
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(request));
     }
 }

@@ -16,9 +16,11 @@ import java.util.Map;
  * <pre>
  * input:  {"requestId": "REQ-..."}
  * output: {"route": "SELF_LEAD | CALAMITY | IN_PERSON | REMOTE", "requestId": "...",
- *          "requesterId": "...", "requestSubject": "...", "requestDescription": "...",
- *          "helpCategoryId": "...", "volunteers": [{"user_id": "SID-..."}]}
+ *          "volunteers": [{"user_id": "SID-..."}]}
  * </pre>
+ *
+ * <p>No subject, description or requester: the workflow doesn't read them, and Step Functions would
+ * keep them in its execution history. Later steps read the request from the database.
  *
  * <p>SELF_LEAD always has an empty list, so the workflow must check {@code route} before
  * it checks whether any volunteers were found.
@@ -52,10 +54,6 @@ public class MatchVolunteersHandler implements RequestHandler<Map<String, Object
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("route", result.route().name());
         output.put("requestId", result.requestId());
-        output.put("requesterId", result.requesterId());
-        output.put("requestSubject", result.requestSubject());
-        output.put("requestDescription", result.requestDescription());
-        output.put("helpCategoryId", result.helpCategoryId());
         output.put("volunteers", volunteers);
         return output;
     }

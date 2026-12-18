@@ -3,14 +3,13 @@ package org.sfa.request.notification;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.sfa.request.dto.notification.NotificationChannel;
-import org.sfa.request.dto.notification.NotificationRecipient;
 import org.sfa.request.model.entity.HelpCategory;
 import org.sfa.request.model.entity.Request;
 import org.sfa.request.model.entity.RequestType;
 import org.sfa.request.model.enums.RequestTypeEnum;
 import org.sfa.request.repository.VolunteerMatchRepository;
 import org.sfa.request.repository.projection.MatchedVolunteerRow;
+import org.sfa.request.service.impl.MatchingRouter;
 import org.sfa.request.service.impl.VolunteerMatchServiceImpl;
 
 import java.util.List;
@@ -36,6 +35,8 @@ class VolunteerMatchRoutingTest {
     private static final String REQUESTER = "SID-REQUESTER";
     private static final double RADIUS_METERS = 25000;
     private static final int MAX_VOLUNTEERS = 25;
+    /** One extra row leaves room for the person being helped. */
+    private static final int FETCH = MAX_VOLUNTEERS + 1;
 
     private VolunteerMatchRepository repository;
     private VolunteerMatchServiceImpl service;
@@ -43,7 +44,7 @@ class VolunteerMatchRoutingTest {
     @BeforeEach
     void setUp() {
         repository = mock(VolunteerMatchRepository.class);
-        service = new VolunteerMatchServiceImpl(repository, RADIUS_METERS, MAX_VOLUNTEERS, 3218.69, 8046.72);
+        service = new VolunteerMatchServiceImpl(repository, RADIUS_METERS, 3218.69, 8046.72);
     }
 
     /**
@@ -99,22 +100,20 @@ class VolunteerMatchRoutingTest {
         when(repository.findVolunteersNearRequest(eq("REQ-1"), eq(REQUESTER), anyDouble(), anyInt()))
                 .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
 
-        service.resolveMatchedVolunteerRecipients(
-                request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
+        find(service, request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
 
-        verify(repository).findVolunteersNearRequest("REQ-1", REQUESTER, RADIUS_METERS, MAX_VOLUNTEERS);
-        verify(repository, never()).findVolunteersByCategory(anyString(), anyString());
+        verify(repository).findVolunteersNearRequest("REQ-1", REQUESTER, RADIUS_METERS, FETCH);
+        verify(repository, never()).findVolunteersByCategory(anyString(), anyString(), anyInt());
     }
 
     @Test
     void remoteRequestRoutesBySkill() {
-        when(repository.findVolunteersByCategory(eq("CAT-1"), eq(REQUESTER)))
+        when(repository.findVolunteersByCategory(eq("CAT-1"), eq(REQUESTER), anyInt()))
                 .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
 
-        service.resolveMatchedVolunteerRecipients(
-                request(RequestTypeEnum.REMOTE.getId(), "CAT-1"));
+        find(service, request(RequestTypeEnum.REMOTE.getId(), "CAT-1"));
 
-        verify(repository).findVolunteersByCategory("CAT-1", REQUESTER);
+        verify(repository).findVolunteersByCategory("CAT-1", REQUESTER, FETCH);
         verify(repository, never()).findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt());
     }
 
@@ -124,89 +123,87 @@ class VolunteerMatchRoutingTest {
         when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt()))
                 .thenReturn(List.of());
 
-        List<NotificationRecipient> recipients = service.resolveMatchedVolunteerRecipients(
-                request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
+        List<String> recipients = find(service, request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
 
         assertTrue(recipients.isEmpty());
-        verify(repository, never()).findVolunteersByCategory(anyString(), anyString());
+        verify(repository, never()).findVolunteersByCategory(anyString(), anyString(), anyInt());
     }
 
     @Test
     void unspecifiedTypeRoutesBySkill() {
-        when(repository.findVolunteersByCategory(eq("CAT-1"), eq(REQUESTER)))
+        when(repository.findVolunteersByCategory(eq("CAT-1"), eq(REQUESTER), anyInt()))
                 .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
 
-        service.resolveMatchedVolunteerRecipients(
-                request(99, "CAT-1"));
+        find(service, request(99, "CAT-1"));
 
-        verify(repository).findVolunteersByCategory("CAT-1", REQUESTER);
+        verify(repository).findVolunteersByCategory("CAT-1", REQUESTER, FETCH);
         verify(repository, never()).findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt());
     }
 
     @Test
     void missingRequestTypeRoutesBySkill() {
-        when(repository.findVolunteersByCategory(eq("CAT-1"), eq(REQUESTER)))
+        when(repository.findVolunteersByCategory(eq("CAT-1"), eq(REQUESTER), anyInt()))
                 .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
 
-        service.resolveMatchedVolunteerRecipients(request(null, "CAT-1"));
+        find(service, request(null, "CAT-1"));
 
-        verify(repository).findVolunteersByCategory("CAT-1", REQUESTER);
+        verify(repository).findVolunteersByCategory("CAT-1", REQUESTER, FETCH);
         verify(repository, never()).findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt());
     }
 
-    /** The configured radius and cap are what reach the query, not hard-coded values. */
+    /** The configured radius and the caller's cap are what reach the query, not hard-coded values. */
     @Test
     void proximitySearchUsesTheConfiguredRadiusAndCap() {
-        VolunteerMatchServiceImpl tuned = new VolunteerMatchServiceImpl(repository, 500.0, 3, 3218.69, 8046.72);
+        VolunteerMatchServiceImpl tuned = new VolunteerMatchServiceImpl(repository, 500.0, 3218.69, 8046.72);
         when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt()))
                 .thenReturn(List.of());
 
-        tuned.resolveMatchedVolunteerRecipients(request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
+        find(tuned, request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"), 3);
 
         ArgumentCaptor<Double> radius = ArgumentCaptor.forClass(Double.class);
         ArgumentCaptor<Integer> cap = ArgumentCaptor.forClass(Integer.class);
         verify(repository).findVolunteersNearRequest(eq("REQ-1"), eq(REQUESTER), radius.capture(), cap.capture());
 
         assertEquals(500.0, radius.getValue());
-        assertEquals(3, cap.getValue());
+        assertEquals(4, cap.getValue());
     }
 
-    // ---------- recipient expansion ----------
+    // ---------- the final list (rows 13 and 14) ----------
 
     @Test
-    void eachVolunteerGetsInAppAndEmailRecipients() {
-        when(repository.findVolunteersByCategory(anyString(), anyString()))
-                .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
+    void eachVolunteerAppearsOnceInSearchOrder() {
+        when(repository.findVolunteersByCategory(anyString(), anyString(), anyInt()))
+                .thenReturn(List.of(volunteer("VOL-2", null), volunteer("VOL-1", null), volunteer("VOL-2", null)));
 
-        List<NotificationRecipient> recipients = service.resolveMatchedVolunteerRecipients(
-                request(RequestTypeEnum.REMOTE.getId(), "CAT-1"));
-
-        assertEquals(2, recipients.size());
-        assertEquals(NotificationChannel.IN_APP, recipients.get(0).getChannel());
-        assertEquals(NotificationChannel.EMAIL, recipients.get(1).getChannel());
-        assertEquals("vol1@example.org", recipients.get(1).getTargetAddress());
+        assertEquals(List.of("VOL-2", "VOL-1"), find(service, request(RequestTypeEnum.REMOTE.getId(), "CAT-1")));
     }
 
     @Test
-    void volunteerWithNoEmailIsStillReachableInApp() {
-        when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt()))
-                .thenReturn(List.of(volunteer("VOL-1", null)));
+    void thePersonBeingHelpedIsNeverAsked() {
+        Request request = request(RequestTypeEnum.REMOTE.getId(), "CAT-1");
+        request.setBeneficiaryId("SID-BENEFICIARY");
+        when(repository.findVolunteersByCategory(anyString(), anyString(), anyInt()))
+                .thenReturn(List.of(volunteer("SID-BENEFICIARY", null), volunteer("VOL-1", null)));
 
-        List<NotificationRecipient> recipients = service.resolveMatchedVolunteerRecipients(
-                request(RequestTypeEnum.IN_PERSON.getId(), "CAT-1"));
+        assertEquals(List.of("VOL-1"), find(service, request));
+    }
 
-        assertEquals(1, recipients.size());
-        assertEquals(NotificationChannel.IN_APP, recipients.get(0).getChannel());
-        assertEquals("VOL-1", recipients.get(0).getUserId());
+    /** The search asks for one extra, so removing the beneficiary still leaves a full list. */
+    @Test
+    void capsTheListAndAsksTheSearchForOneExtra() {
+        when(repository.findVolunteersByCategory(anyString(), anyString(), anyInt()))
+                .thenReturn(List.of(volunteer("VOL-1", null), volunteer("VOL-2", null), volunteer("VOL-3", null)));
+
+        assertEquals(List.of("VOL-1", "VOL-2"), find(service, request(RequestTypeEnum.REMOTE.getId(), "CAT-1"), 2));
+        verify(repository).findVolunteersByCategory("CAT-1", REQUESTER, 3);
     }
 
     @Test
     void remoteRequestWithNoHelpCategoryMatchesNobody() {
-        List<NotificationRecipient> recipients = service.resolveMatchedVolunteerRecipients(
-                request(RequestTypeEnum.REMOTE.getId(), null));
+        List<String> recipients = find(service, request(RequestTypeEnum.REMOTE.getId(), null));
 
         assertTrue(recipients.isEmpty());
-        verify(repository, never()).findVolunteersByCategory(anyString(), anyString());
+        verify(repository, never()).findVolunteersByCategory(anyString(), anyString(), anyInt());
     }
 
     /** Proximity matching does not need a help category; location is the criterion. */
@@ -215,9 +212,16 @@ class VolunteerMatchRoutingTest {
         when(repository.findVolunteersNearRequest(anyString(), anyString(), anyDouble(), anyInt()))
                 .thenReturn(List.of(volunteer("VOL-1", "vol1@example.org")));
 
-        List<NotificationRecipient> recipients = service.resolveMatchedVolunteerRecipients(
-                request(RequestTypeEnum.IN_PERSON.getId(), null));
+        List<String> recipients = find(service, request(RequestTypeEnum.IN_PERSON.getId(), null));
 
-        assertEquals(2, recipients.size());
+        assertEquals(List.of("VOL-1"), recipients);
+    }
+
+    private static List<String> find(VolunteerMatchServiceImpl service, Request request) {
+        return find(service, request, MAX_VOLUNTEERS);
+    }
+
+    private static List<String> find(VolunteerMatchServiceImpl service, Request request, int limit) {
+        return service.findVolunteerIds(request, MatchingRouter.route(request), limit);
     }
 }

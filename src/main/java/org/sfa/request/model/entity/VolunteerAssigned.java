@@ -6,7 +6,7 @@ import lombok.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "volunteers_assigned")
+@Table(name = "volunteers_assigned", schema = "virginia_dev_saayam_rdbms")
 @Getter
 @Setter
 @NoArgsConstructor
